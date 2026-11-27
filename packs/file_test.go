@@ -22,7 +22,7 @@ func TestFileToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		assert.Equal(t, "file", result.Name)
 		assert.Contains(t, result.Text, folder)
@@ -36,7 +36,7 @@ func TestFileToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, pack.Close())
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		assert.Equal(t, "file", result.Name)
 		assert.Contains(t, result.Text, folder)
@@ -49,7 +49,7 @@ func TestFileToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		assert.Contains(t, result.Text, editToolName)
 		assert.Contains(t, result.Text, "delete")
@@ -63,7 +63,7 @@ func TestFileToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		assert.Contains(t, result.Text, folder)
 		assert.Contains(t, result.Text, searchToolName)
@@ -587,6 +587,25 @@ func TestFileListTool(t *testing.T) {
 			"<file name=\"q1.md\" size=\"8\" path=\"" + filepath.Join(root, "reports/q1.md") + "\"/>\n" +
 			"</dir>"
 		assert.Equal(t, expected, result)
+	})
+
+	t.Run("lists a folder named with a trailing slash or a leading dot", func(t *testing.T) {
+		testCases := []string{"reports/", "./reports"}
+
+		for _, path := range testCases {
+			t.Run(path, func(t *testing.T) {
+				// given
+				root := rootWith(t, map[string]string{"reports/q1.md": "payload\n"})
+				// when
+				result, err := runFileTool(t, root, listToolName, map[string]any{"path": path})
+				// then
+				require.NoError(t, err)
+				expected := "<dir path=\"" + path + "\">\n" +
+					"<file name=\"q1.md\" size=\"8\" path=\"" + filepath.Join(root, "reports/q1.md") + "\"/>\n" +
+					"</dir>"
+				assert.Equal(t, expected, result)
+			})
+		}
 	})
 
 	t.Run("lists an empty folder", func(t *testing.T) {

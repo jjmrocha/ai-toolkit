@@ -20,16 +20,17 @@ const (
 
 // Config describes a search [Files] runs.
 type Config struct {
-	// Dir is the folder to search, as an absolute path. Files walks it in lexical
-	// order, so the same search returns the same matches.
-	Dir string
+	// Root is the folder to search. Files walks it from inside, in lexical order,
+	// so a symbolic link that leaves it is refused and the same search returns the
+	// same matches. Files does not close it.
+	Root *os.Root
 	// Pattern is matched against every line. The caller compiles it, so a bad
 	// pattern is refused before anything is read.
 	Pattern *regexp.Regexp
 	// Glob is matched against a file's name, not its path, so "*.md" finds such a
 	// file at any depth. Empty searches every file.
 	Glob string
-	// Recursive reports whether folders under [Config.Dir] are searched too. When
+	// Recursive reports whether folders under [Config.Root] are searched too. When
 	// false, only the files directly in it are.
 	Recursive bool
 	// MaxMatches is how many matches Files collects before it stops walking, which
@@ -43,7 +44,7 @@ type Config struct {
 
 // Match is one line that matched [Config.Pattern].
 type Match struct {
-	// Path is the file's absolute path.
+	// Path is the file's path relative to [Config.Root].
 	Path string
 	// Line is the line's number in that file, counting from 1.
 	Line int
@@ -65,36 +66,25 @@ type Result struct {
 	Truncated bool
 }
 
-// Files reads every file under [Config.Dir] that [Config.Glob] matches and
+// Files reads every file under [Config.Root] that [Config.Glob] matches and
 // returns the lines matching [Config.Pattern], stopping at [Config.MaxMatches].
-//
-// The folder is opened as an [os.Root] and walked from inside, so a symbolic
-// link that leaves it is refused, and a path the caller already confined stays
-// confined.
 //
 // Three kinds of file are skipped silently: anything not a regular file; a file
 // with a NUL byte in its first 8 KiB, grep's test for binary; and a file that
 // fails to open or read, so one bad file does not spoil the search. A line over
 // 1 MiB makes a file unreadable, so its matches are dropped.
 //
-// Files returns an error only when [Config.Dir] cannot be opened or walked,
+// Files returns an error only when [Config.Root] cannot be walked,
 // when [Config.Glob] is malformed, or when ctx ends first. A malformed Glob is
 // reported with [filepath.ErrBadPattern] once a file name reaches the part that
 // does not parse.
 func Files(ctx context.Context, cfg Config) (*Result, error) {
-	root, err := os.OpenRoot(cfg.Dir)
-	if err != nil {
-		return nil, err
-	}
-
-	defer func() { _ = root.Close() }()
-
 	limit := 0
 	if cfg.MaxMatches > 0 {
 		limit = cfg.MaxMatches + 1
 	}
 
-	matches, err := walkMatches(ctx, root, cfg, limit)
+	matches, err := walkMatches(ctx, cfg, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -106,10 +96,10 @@ func Files(ctx context.Context, cfg Config) (*Result, error) {
 	return &Result{Matches: matches}, nil
 }
 
-func walkMatches(ctx context.Context, root *os.Root, cfg Config, limit int) ([]Match, error) {
+func walkMatches(ctx context.Context, cfg Config, limit int) ([]Match, error) {
 	var matches []Match
 
-	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(cfg.Root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path == "." {
 				return walkErr
@@ -144,7 +134,7 @@ func walkMatches(ctx context.Context, root *os.Root, cfg Config, limit int) ([]M
 			budget = limit - len(matches)
 		}
 
-		found := searchFile(root, path, cfg.Pattern, cfg.MaxTextBytes, budget)
+		found := searchFile(cfg.Root, path, cfg.Pattern, cfg.MaxTextBytes, budget)
 		matches = append(matches, found...)
 
 		if limit > 0 && len(matches) == limit {
@@ -184,8 +174,6 @@ func searchFile(root *os.Root, name string, pattern *regexp.Regexp, maxText int,
 		return nil
 	}
 
-	full := filepath.Join(root.Name(), name)
-
 	var matches []Match
 
 	scanner := bufio.NewScanner(reader)
@@ -199,7 +187,7 @@ func searchFile(root *os.Root, name string, pattern *regexp.Regexp, maxText int,
 		text, truncated := elide(scanner.Text(), maxText)
 
 		match := Match{
-			Path:      full,
+			Path:      filepath.FromSlash(name),
 			Line:      line,
 			Text:      text,
 			Truncated: truncated,

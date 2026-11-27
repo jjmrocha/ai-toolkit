@@ -1,14 +1,18 @@
 package packs
 
 import (
-	"context"
+	"fmt"
+	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
 	"github.com/jjmrocha/ai-toolkit/mcp"
 	"github.com/jjmrocha/ai-toolkit/tools"
 )
 
-const npxCommand = "npx"
+const (
+	npxCommand = "npx"
+	uvxCommand = "uvx"
+)
 
 // ToolPack owns the tools one constructor registered, and whatever serves them.
 type ToolPack interface {
@@ -19,9 +23,8 @@ type ToolPack interface {
 	// Instructions returns usage guidance for the model, labeled by
 	// [mcp.Instruction.Name], or nil if the pack has none. It complements the tool
 	// descriptions. A pack served by an MCP server returns the server's handshake
-	// instructions or its own fixed text; the other packs return fixed text. No
-	// pack uses ctx today.
-	Instructions(context.Context) *mcp.Instruction
+	// instructions or its own fixed text; the other packs return fixed text.
+	Instructions() *mcp.Instruction
 }
 
 type registration struct {
@@ -29,16 +32,57 @@ type registration struct {
 	handler tools.Handler
 }
 
-func register(m *tools.ToolBox, registrations []registration) ([]string, error) {
-	names := make([]string, 0, len(registrations))
+type registeredTools struct {
+	toolBox *tools.ToolBox
+	names   []string
+	once    sync.Once
+}
 
-	for _, r := range registrations {
-		if err := m.Add(r.tool, r.handler); err != nil {
-			return nil, err
+func (r *registeredTools) register(m *tools.ToolBox, registrations []registration) error {
+	r.toolBox = m
+
+	for _, reg := range registrations {
+		if _, taken := m.Tool(reg.tool.Name); taken {
+			_ = r.Close()
+			return fmt.Errorf("%w: %q", mcp.ErrToolNameTaken, reg.tool.Name)
 		}
 
-		names = append(names, r.tool.Name)
+		if err := m.Add(reg.tool, reg.handler); err != nil {
+			_ = r.Close()
+			return err
+		}
+
+		r.names = append(r.names, reg.tool.Name)
 	}
 
-	return names, nil
+	return nil
+}
+
+func (r *registeredTools) Close() error {
+	r.once.Do(func() {
+		for _, name := range r.names {
+			r.toolBox.Remove(name)
+		}
+	})
+
+	return nil
+}
+
+type mcpPack struct {
+	client      *mcp.Client
+	instruction *mcp.Instruction
+}
+
+func (p *mcpPack) Instructions() *mcp.Instruction {
+	if p.instruction != nil {
+		return p.instruction
+	}
+
+	return p.client.Instructions()
+}
+
+func (p *mcpPack) Close() error {
+	p.client.Close()
+
+	return nil
 }

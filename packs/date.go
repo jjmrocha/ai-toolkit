@@ -3,7 +3,6 @@ package packs
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -25,23 +24,11 @@ deadline — and call them again rather than reusing an earlier answer across a
 long session, because the day may have moved.`
 
 type datePack struct {
-	toolBox *tools.ToolBox
-	now     func() time.Time
-	names   []string
-	once    sync.Once
+	registeredTools
+	now func() time.Time
 }
 
-func (p *datePack) Close() error {
-	p.once.Do(func() {
-		for _, name := range p.names {
-			p.toolBox.Remove(name)
-		}
-	})
-
-	return nil
-}
-
-func (p *datePack) Instructions(_ context.Context) *mcp.Instruction {
+func (p *datePack) Instructions() *mcp.Instruction {
 	return &mcp.Instruction{
 		Name: "date",
 		Text: dateInstruction,
@@ -57,15 +44,15 @@ func (p *datePack) Instructions(_ context.Context) *mcp.Instruction {
 // A model has no clock; a date it writes without these tools comes from its
 // training data. Register the pack wherever a date reaches the answer.
 //
-// Nothing is launched, so [ToolPack.Close] only unregisters. If m rejects a
-// registration, DateTools returns the error from [tools.ToolBox.Add] and leaves
-// the tools it already registered in place.
+// Nothing is launched, so [ToolPack.Close] only unregisters. If one of the tool
+// names is already in m, DateTools returns [mcp.ErrToolNameTaken] and registers
+// nothing.
 func DateTools(m *tools.ToolBox) (ToolPack, error) {
 	return dateTools(m, time.Now)
 }
 
 func dateTools(m *tools.ToolBox, now func() time.Time) (ToolPack, error) {
-	pack := datePack{toolBox: m, now: now}
+	pack := &datePack{now: now}
 
 	dateTool := llm.Tool{
 		Name: currentDateToolName,
@@ -88,7 +75,7 @@ func dateTools(m *tools.ToolBox, now func() time.Time) (ToolPack, error) {
 		Schema: tools.NewObjectBuilder().Build(),
 	}
 
-	names, err := register(m, []registration{
+	err := pack.register(m, []registration{
 		{tool: dateTool, handler: pack.currentDate},
 		{tool: timeTool, handler: pack.currentTime},
 		{tool: zoneTool, handler: pack.timeZone},
@@ -97,9 +84,7 @@ func dateTools(m *tools.ToolBox, now func() time.Time) (ToolPack, error) {
 		return nil, err
 	}
 
-	pack.names = names
-
-	return &pack, nil
+	return pack, nil
 }
 
 func (p *datePack) currentDate(context.Context, map[string]any) (string, error) {

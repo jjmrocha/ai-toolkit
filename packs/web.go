@@ -10,12 +10,7 @@ import (
 
 const donsetchVersion = "4.10.2"
 
-// DonSeTchMCPConfig returns the [mcp.ClientConfig] [WebTools] starts DonSeTch
-// with. npx runs a fixed release of the package, not the latest. Its
-// "web_screenshot" tool is excluded, because an image result reaches the model
-// only as a placeholder. Each call returns a new value, so it can be changed
-// (to use another version, say) and passed to [mcp.NewClient] directly.
-func DonSeTchMCPConfig() mcp.ClientConfig {
+func donsetchMCPConfig() mcp.ClientConfig {
 	return mcp.ClientConfig{
 		Name:            "donsetch",
 		Command:         npxCommand,
@@ -33,23 +28,22 @@ type WebConfig struct {
 	NoToolPrefix bool
 }
 
-type webTools struct {
-	mcp *mcp.Client
-}
-
 // WebTools registers web search, page fetching and site crawling in m, served
 // by DonSeTch (https://github.com/dondai44423/donsetch). It needs the npx
-// executable on PATH and no API key. On its first run, the package downloads
-// DonSeTch's prebuilt binary from GitHub. The tools are "donsetch__web_search",
+// executable on PATH and no API key. npx runs a fixed release of the package,
+// not the latest. On its first run, the package downloads DonSeTch's prebuilt
+// binary from GitHub. The tools are "donsetch__web_search",
 // "donsetch__web_fetch" and "donsetch__web_crawl", or "web_search", "web_fetch"
-// and "web_crawl" when [WebConfig.NoToolPrefix] is set.
+// and "web_crawl" when [WebConfig.NoToolPrefix] is set. DonSeTch's
+// "web_screenshot" tool is left out, because an image result reaches the model
+// only as a placeholder.
 //
 // If registration fails, the server is stopped before WebTools returns. With
 // [WebConfig.NoToolPrefix], that includes [mcp.ErrToolNameTaken] when one of the
 // tool names is already in m. If the server dies later, its tools are removed
 // from m.
 func WebTools(ctx context.Context, m *tools.ToolBox, cfg WebConfig) (ToolPack, error) {
-	mcpConfig := DonSeTchMCPConfig()
+	mcpConfig := donsetchMCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix
 
 	client, err := mcp.NewClient(ctx, mcpConfig, m)
@@ -57,15 +51,5 @@ func WebTools(ctx context.Context, m *tools.ToolBox, cfg WebConfig) (ToolPack, e
 		return nil, err
 	}
 
-	return &webTools{mcp: client}, nil
-}
-
-func (w *webTools) Instructions(_ context.Context) *mcp.Instruction {
-	return w.mcp.Instructions()
-}
-
-func (w *webTools) Close() error {
-	w.mcp.Close()
-
-	return nil
+	return &mcpPack{client: client}, nil
 }

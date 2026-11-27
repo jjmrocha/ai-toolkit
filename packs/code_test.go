@@ -8,11 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var (
-	_ ToolPack = (*codingTools)(nil)
-	_ ToolPack = (*webTools)(nil)
-)
-
 func TestSerenaMCPConfig(t *testing.T) {
 	t.Run("starts Serena on the given project with no web dashboard", func(t *testing.T) {
 		// when
@@ -109,12 +104,12 @@ func TestCodingTools(t *testing.T) {
 	})
 }
 
-func TestCodingToolsInstructions(t *testing.T) {
+func TestCodingInstruction(t *testing.T) {
 	t.Run("returns the serena guidance naming the project", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit"}
+		cfg := CodingConfig{Project: "ai-toolkit"}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.Equal(t, "serena", result.Name)
 		assert.Contains(t, result.Text, "ai-toolkit")
@@ -122,27 +117,27 @@ func TestCodingToolsInstructions(t *testing.T) {
 
 	t.Run("says that Serena counts lines from 0", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit"}
+		cfg := CodingConfig{Project: "ai-toolkit"}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.Contains(t, result.Text, "Serena counts lines from 0")
 	})
 
 	t.Run("says that serena__read_file returns no line numbers", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit", readOnly: true}
+		cfg := CodingConfig{Project: "ai-toolkit", ReadOnly: true}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.Contains(t, result.Text, "serena__read_file returns the text without line numbers")
 	})
 
 	t.Run("says how to fall back when serena__query_project has no project server", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit", readOnly: true}
+		cfg := CodingConfig{Project: "ai-toolkit", ReadOnly: true}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.Contains(t, result.Text, "Serena's project server")
 		assert.Contains(t, result.Text, "back to serena__search_for_pattern")
@@ -150,18 +145,18 @@ func TestCodingToolsInstructions(t *testing.T) {
 
 	t.Run("covers editing when not read-only", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit"}
+		cfg := CodingConfig{Project: "ai-toolkit"}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.Contains(t, result.Text, "serena__replace_symbol_body")
 	})
 
 	t.Run("leaves out editing when read-only", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit", readOnly: true}
+		cfg := CodingConfig{Project: "ai-toolkit", ReadOnly: true}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.NotContains(t, result.Text, "serena__replace_symbol_body")
 		assert.Contains(t, result.Text, "Serena counts lines from 0")
@@ -169,18 +164,18 @@ func TestCodingToolsInstructions(t *testing.T) {
 
 	t.Run("tells the model that query_project takes the unprefixed name", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit", readOnly: true}
+		cfg := CodingConfig{Project: "ai-toolkit", ReadOnly: true}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.Contains(t, result.Text, "pass find_symbol, not serena__find_symbol")
 	})
 
 	t.Run("names every tool without the prefix when asked", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit", noToolPrefix: true}
+		cfg := CodingConfig{Project: "ai-toolkit", NoToolPrefix: true}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.NotContains(t, result.Text, "serena__")
 		assert.Contains(t, result.Text, "replace_symbol_body")
@@ -189,9 +184,9 @@ func TestCodingToolsInstructions(t *testing.T) {
 
 	t.Run("leaves out the query_project note without the prefix", func(t *testing.T) {
 		// given
-		pack := &codingTools{project: "ai-toolkit", readOnly: true, noToolPrefix: true}
+		cfg := CodingConfig{Project: "ai-toolkit", ReadOnly: true, NoToolPrefix: true}
 		// when
-		result := pack.Instructions(t.Context())
+		result := codingInstruction(cfg)
 		// then
 		assert.NotContains(t, result.Text, "pass find_symbol, not")
 	})

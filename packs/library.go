@@ -9,13 +9,7 @@ import (
 
 const context7Version = "4.4.4"
 
-// Context7MCPConfig returns the [mcp.ClientConfig] [LibraryTools] starts the
-// context7 server with. npx runs a fixed release of the package, not the latest.
-// The server gets CONTEXT7_API_KEY when the calling process sets it, and runs
-// without a key, at lower rate limits, when it does not. Each call returns a new
-// value, so it can be changed (to use another version, say) and passed to
-// [mcp.NewClient] directly.
-func Context7MCPConfig() mcp.ClientConfig {
+func context7MCPConfig() mcp.ClientConfig {
 	return mcp.ClientConfig{
 		Name:       "context7",
 		Command:    npxCommand,
@@ -32,14 +26,12 @@ type LibraryConfig struct {
 	NoToolPrefix bool
 }
 
-type libraryTools struct {
-	mcp *mcp.Client
-}
-
 // LibraryTools registers the tools of context7 (https://github.com/upstash/context7)
 // in m: current documentation and code examples for libraries and frameworks.
-// It needs the npx executable on PATH and Node.js 20.18.1 or newer. An API key
-// is optional; see [Context7MCPConfig]. The tools are
+// It needs the npx executable on PATH and Node.js 20.18.1 or newer. npx runs a
+// fixed release of the package, not the latest. An API key is optional: the
+// server gets CONTEXT7_API_KEY when the calling process sets it, and runs
+// without a key, at lower rate limits, when it does not. The tools are
 // "context7__resolve-library-id", which finds a library's context7 id, and
 // "context7__query-docs", which answers a question from that library's
 // documentation. When [LibraryConfig.NoToolPrefix] is set, they are
@@ -50,7 +42,7 @@ type libraryTools struct {
 // one of the tool names is already in m. If the server dies later, its tools are
 // removed from m.
 func LibraryTools(ctx context.Context, m *tools.ToolBox, cfg LibraryConfig) (ToolPack, error) {
-	mcpConfig := Context7MCPConfig()
+	mcpConfig := context7MCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix
 
 	client, err := mcp.NewClient(ctx, mcpConfig, m)
@@ -58,15 +50,5 @@ func LibraryTools(ctx context.Context, m *tools.ToolBox, cfg LibraryConfig) (Too
 		return nil, err
 	}
 
-	return &libraryTools{mcp: client}, nil
-}
-
-func (l *libraryTools) Instructions(_ context.Context) *mcp.Instruction {
-	return l.mcp.Instructions()
-}
-
-func (l *libraryTools) Close() error {
-	l.mcp.Close()
-
-	return nil
+	return &mcpPack{client: client}, nil
 }

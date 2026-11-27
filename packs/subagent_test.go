@@ -86,7 +86,7 @@ func TestSubAgentToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		assert.Nil(t, result)
 	})

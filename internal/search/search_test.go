@@ -27,18 +27,29 @@ func dirWith(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = root.Close() })
+
+	return root
+}
+
 func TestFiles(t *testing.T) {
 	t.Run("returns the matching lines with their path and line number", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "alpha\nbeta\ngamma beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
 		expected := []Match{
-			{Path: filepath.Join(dir, "notes.md"), Line: 2, Text: "beta"},
-			{Path: filepath.Join(dir, "notes.md"), Line: 3, Text: "gamma beta"},
+			{Path: "notes.md", Line: 2, Text: "beta"},
+			{Path: "notes.md", Line: 3, Text: "gamma beta"},
 		}
 		assert.Equal(t, expected, result.Matches)
 		assert.False(t, result.Truncated)
@@ -47,13 +58,13 @@ func TestFiles(t *testing.T) {
 	t.Run("cuts a line longer than MaxTextBytes and marks the match truncated", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "beta " + strings.Repeat("x", 100) + "\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta"), MaxTextBytes: 10}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta"), MaxTextBytes: 10}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
 		expected := []Match{
-			{Path: filepath.Join(dir, "notes.md"), Line: 1, Text: "beta xxxxx", Truncated: true},
+			{Path: "notes.md", Line: 1, Text: "beta xxxxx", Truncated: true},
 		}
 		assert.Equal(t, expected, result.Matches)
 	})
@@ -62,13 +73,13 @@ func TestFiles(t *testing.T) {
 		// given
 		long := "beta " + strings.Repeat("x", 100)
 		dir := dirWith(t, map[string]string{"notes.md": long + "\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
 		expected := []Match{
-			{Path: filepath.Join(dir, "notes.md"), Line: 1, Text: long},
+			{Path: "notes.md", Line: 1, Text: long},
 		}
 		assert.Equal(t, expected, result.Matches)
 	})
@@ -76,7 +87,7 @@ func TestFiles(t *testing.T) {
 	t.Run("cuts at a whole character", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "beta \u00e9" + strings.Repeat("x", 20) + "\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta"), MaxTextBytes: 6}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta"), MaxTextBytes: 6}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
@@ -90,7 +101,7 @@ func TestFiles(t *testing.T) {
 	t.Run("returns no matches when nothing matches", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "alpha\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
@@ -102,27 +113,27 @@ func TestFiles(t *testing.T) {
 	t.Run("matches the last line of a file without a trailing newline", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "alpha\nbeta"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "notes.md"), Line: 2, Text: "beta"}}
+		expected := []Match{{Path: "notes.md", Line: 2, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
 	t.Run("walks the files in lexical order", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"b.md": "beta\n", "a.md": "beta\n", "c.md": "beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
 		expected := []string{
-			filepath.Join(dir, "a.md"),
-			filepath.Join(dir, "b.md"),
-			filepath.Join(dir, "c.md"),
+			"a.md",
+			"b.md",
+			"c.md",
 		}
 		var paths []string
 		for _, match := range result.Matches {
@@ -132,43 +143,43 @@ func TestFiles(t *testing.T) {
 		assert.Equal(t, expected, paths)
 	})
 
-	t.Run("searches the folders below Dir when Recursive is set", func(t *testing.T) {
+	t.Run("searches the folders below Root when Recursive is set", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{
 			"top.md":           "beta\n",
 			"deep/down/low.md": "beta\n",
 		})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta"), Recursive: true}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta"), Recursive: true}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
 		expected := []Match{
-			{Path: filepath.Join(dir, "deep/down/low.md"), Line: 1, Text: "beta"},
-			{Path: filepath.Join(dir, "top.md"), Line: 1, Text: "beta"},
+			{Path: "deep/down/low.md", Line: 1, Text: "beta"},
+			{Path: "top.md", Line: 1, Text: "beta"},
 		}
 		assert.Equal(t, expected, result.Matches)
 	})
 
-	t.Run("searches only Dir when Recursive is not set", func(t *testing.T) {
+	t.Run("searches only Root when Recursive is not set", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{
 			"top.md":           "beta\n",
 			"deep/down/low.md": "beta\n",
 		})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "top.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "top.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
 	t.Run("searches every file when Glob is empty", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "beta\n", "data.csv": "beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
@@ -184,7 +195,7 @@ func TestFiles(t *testing.T) {
 			"deep/report.csv": "beta\n",
 		})
 		cfg := Config{
-			Dir:       dir,
+			Root:      openRoot(t, dir),
 			Pattern:   regexp.MustCompile("beta"),
 			Glob:      "*.md",
 			Recursive: true,
@@ -193,14 +204,14 @@ func TestFiles(t *testing.T) {
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "deep/notes.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "deep/notes.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
 	t.Run("collects everything when MaxMatches is not set", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": strings.Repeat("beta\n", 50)})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
@@ -212,15 +223,15 @@ func TestFiles(t *testing.T) {
 	t.Run("stops on MaxMatches and marks the result truncated", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"a.md": "beta\nbeta\n", "b.md": "beta\nbeta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta"), MaxMatches: 3}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta"), MaxMatches: 3}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
 		expected := []Match{
-			{Path: filepath.Join(dir, "a.md"), Line: 1, Text: "beta"},
-			{Path: filepath.Join(dir, "a.md"), Line: 2, Text: "beta"},
-			{Path: filepath.Join(dir, "b.md"), Line: 1, Text: "beta"},
+			{Path: "a.md", Line: 1, Text: "beta"},
+			{Path: "a.md", Line: 2, Text: "beta"},
+			{Path: "b.md", Line: 1, Text: "beta"},
 		}
 		assert.Equal(t, expected, result.Matches)
 		assert.True(t, result.Truncated)
@@ -229,7 +240,7 @@ func TestFiles(t *testing.T) {
 	t.Run("is not truncated when the matches fit MaxMatches exactly", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"a.md": "beta\nbeta\n", "b.md": "beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta"), MaxMatches: 3}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta"), MaxMatches: 3}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
@@ -241,12 +252,12 @@ func TestFiles(t *testing.T) {
 	t.Run("skips a file holding a NUL byte", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"a.bin": "beta\x00beta\n", "b.md": "beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "b.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "b.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
@@ -254,12 +265,12 @@ func TestFiles(t *testing.T) {
 		// given
 		content := "beta\n" + strings.Repeat("x", 9000) + "\n\x00\n"
 		dir := dirWith(t, map[string]string{"late.md": content})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "late.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "late.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
@@ -270,12 +281,12 @@ func TestFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(outside, []byte("beta\n"), 0o600))
 		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link.md")))
 
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "inside.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "inside.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
@@ -284,12 +295,12 @@ func TestFiles(t *testing.T) {
 		dir := dirWith(t, map[string]string{"target.md": "beta\n"})
 		require.NoError(t, os.Symlink("target.md", filepath.Join(dir, "alias.md")))
 
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "target.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "target.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
@@ -299,32 +310,31 @@ func TestFiles(t *testing.T) {
 			"a.md": "beta\n" + strings.Repeat("x", 2*1024*1024) + "\n",
 			"b.md": "beta\n",
 		})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
 		require.NoError(t, err)
-		expected := []Match{{Path: filepath.Join(dir, "b.md"), Line: 1, Text: "beta"}}
+		expected := []Match{{Path: "b.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
 	})
 
-	t.Run("returns an error when Dir does not exist", func(t *testing.T) {
+	t.Run("returns an error when Root cannot be walked", func(t *testing.T) {
 		// given
-		cfg := Config{
-			Dir:     filepath.Join(t.TempDir(), "missing"),
-			Pattern: regexp.MustCompile("beta"),
-		}
+		root := openRoot(t, dirWith(t, map[string]string{"notes.md": "beta\n"}))
+		require.NoError(t, root.Close())
+		cfg := Config{Root: root, Pattern: regexp.MustCompile("beta")}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		require.Error(t, err)
 		assert.Nil(t, result)
 	})
 
 	t.Run("returns an error when Glob is malformed", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"xy.md": "beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta"), Glob: "x*[z"}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta"), Glob: "x*[z"}
 		// when
 		result, err := Files(t.Context(), cfg)
 		// then
@@ -335,7 +345,7 @@ func TestFiles(t *testing.T) {
 	t.Run("stops when the context is done", func(t *testing.T) {
 		// given
 		dir := dirWith(t, map[string]string{"notes.md": "beta\n"})
-		cfg := Config{Dir: dir, Pattern: regexp.MustCompile("beta")}
+		cfg := Config{Root: openRoot(t, dir), Pattern: regexp.MustCompile("beta")}
 
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

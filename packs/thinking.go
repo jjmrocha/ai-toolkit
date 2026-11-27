@@ -9,11 +9,7 @@ import (
 
 const sequentialThinkingVersion = "2.0.0"
 
-// SequentialThinkingMCPConfig returns the [mcp.ClientConfig] [ThinkingTools]
-// starts the sequential-thinking server with. npx runs a fixed release of the
-// package, not the latest. Each call returns a new value, so it can be changed
-// (to use another version, say) and passed to [mcp.NewClient] directly.
-func SequentialThinkingMCPConfig() mcp.ClientConfig {
+func sequentialThinkingMCPConfig() mcp.ClientConfig {
 	return mcp.ClientConfig{
 		Name:    "thinking",
 		Command: npxCommand,
@@ -29,14 +25,11 @@ type ThinkingConfig struct {
 	NoToolPrefix bool
 }
 
-type thinkingTools struct {
-	mcp *mcp.Client
-}
-
 // ThinkingTools registers the sequential-thinking tool in m, served by the
 // reference MCP server
 // (https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking).
-// It needs the npx executable on PATH, Node.js 24 or newer and no API key. The
+// It needs the npx executable on PATH, Node.js 24 or newer and no API key. npx
+// runs a fixed release of the package, not the latest. The
 // tool is "thinking__sequentialthinking", or "sequentialthinking" when
 // [ThinkingConfig.NoToolPrefix] is set: the model works a problem as numbered
 // thoughts it can revise or branch from.
@@ -49,7 +42,7 @@ type thinkingTools struct {
 // the tool name is already in m. If the server dies later, its tool is removed
 // from m.
 func ThinkingTools(ctx context.Context, m *tools.ToolBox, cfg ThinkingConfig) (ToolPack, error) {
-	mcpConfig := SequentialThinkingMCPConfig()
+	mcpConfig := sequentialThinkingMCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix
 
 	client, err := mcp.NewClient(ctx, mcpConfig, m)
@@ -57,15 +50,5 @@ func ThinkingTools(ctx context.Context, m *tools.ToolBox, cfg ThinkingConfig) (T
 		return nil, err
 	}
 
-	return &thinkingTools{mcp: client}, nil
-}
-
-func (t *thinkingTools) Instructions(_ context.Context) *mcp.Instruction {
-	return t.mcp.Instructions()
-}
-
-func (t *thinkingTools) Close() error {
-	t.mcp.Close()
-
-	return nil
+	return &mcpPack{client: client}, nil
 }

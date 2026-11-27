@@ -3,7 +3,6 @@ package packs
 import (
 	"context"
 	"strings"
-	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
 	"github.com/jjmrocha/ai-toolkit/mcp"
@@ -26,22 +25,11 @@ const subagentDescription = "Hand a self-contained task to a subagent and get ba
 	"took. Pick the subagent whose description fits the task."
 
 type subagentPack struct {
-	toolBox *tools.ToolBox
-	names   []string
-	once    sync.Once
+	registeredTools
+	manager *subagent.Manager
 }
 
-func (p *subagentPack) Close() error {
-	p.once.Do(func() {
-		for _, name := range p.names {
-			p.toolBox.Remove(name)
-		}
-	})
-
-	return nil
-}
-
-func (p *subagentPack) Instructions(_ context.Context) *mcp.Instruction {
+func (p *subagentPack) Instructions() *mcp.Instruction {
 	return nil
 }
 
@@ -59,8 +47,8 @@ func (p *subagentPack) Instructions(_ context.Context) *mcp.Instruction {
 // Give no agent m as its ToolBox: its children would see this tool and could
 // start children of their own with no limit.
 //
-// The caller owns manager, so [ToolPack.Close] only unregisters. If m rejects
-// the registration, SubAgentTools returns the error from [tools.ToolBox.Add].
+// The caller owns manager, so [ToolPack.Close] only unregisters. If "subagent"
+// is already in m, SubAgentTools returns [mcp.ErrToolNameTaken].
 func SubAgentTools(m *tools.ToolBox, manager *subagent.Manager) (ToolPack, error) {
 	agents := manager.Agents()
 	if len(agents) == 0 {
@@ -76,19 +64,15 @@ func SubAgentTools(m *tools.ToolBox, manager *subagent.Manager) (ToolPack, error
 			Build(),
 	}
 
-	subagentRegistration := registration{
-		tool: subagentTool,
-		handler: func(ctx context.Context, args map[string]any) (string, error) {
-			return runSubAgent(ctx, manager, args)
-		},
-	}
+	pack := &subagentPack{manager: manager}
+	subagentRegistration := registration{tool: subagentTool, handler: pack.runSubAgent}
 
-	names, err := register(m, []registration{subagentRegistration})
+	err := pack.register(m, []registration{subagentRegistration})
 	if err != nil {
 		return nil, err
 	}
 
-	return &subagentPack{toolBox: m, names: names}, nil
+	return pack, nil
 }
 
 func renderAgents(agents []subagent.Info) string {
@@ -103,7 +87,7 @@ func renderAgents(agents []subagent.Info) string {
 	return strings.Join(lines, "\n")
 }
 
-func runSubAgent(ctx context.Context, manager *subagent.Manager, args map[string]any) (string, error) {
+func (p *subagentPack) runSubAgent(ctx context.Context, args map[string]any) (string, error) {
 	arguments := tools.NewArguments(args)
 
 	name, err := arguments.GetString(agentArg)
@@ -116,7 +100,7 @@ func runSubAgent(ctx context.Context, manager *subagent.Manager, args map[string
 		return "", err
 	}
 
-	answer, err := manager.Run(ctx, name, prompt)
+	answer, err := p.manager.Run(ctx, name, prompt)
 	if err != nil {
 		return "", err
 	}

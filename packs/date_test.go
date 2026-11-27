@@ -1,6 +1,7 @@
 package packs
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func TestDateToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		expected := &mcp.Instruction{Name: "date", Text: dateInstruction}
 		assert.Equal(t, expected, result)
@@ -33,7 +34,7 @@ func TestDateToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, pack.Close())
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		expected := &mcp.Instruction{Name: "date", Text: dateInstruction}
 		assert.Equal(t, expected, result)
@@ -89,6 +90,21 @@ func TestDateTools(t *testing.T) {
 		expected := []string{currentDateToolName, currentTimeToolName, timeZoneToolName}
 		result := fn.Map(toolBox.Tools(), func(tool llm.Tool) string { return tool.Name })
 		assert.ElementsMatch(t, expected, result)
+	})
+
+	t.Run("returns ErrToolNameTaken and registers nothing when a tool name is taken", func(t *testing.T) {
+		// given
+		toolBox := tools.NewToolBox()
+		taken := llm.Tool{Name: currentTimeToolName, Schema: tools.NewObjectBuilder().Build()}
+		require.NoError(t, toolBox.Add(taken, func(context.Context, map[string]any) (string, error) { return "", nil }))
+		// when
+		pack, err := DateTools(toolBox)
+		// then
+		require.ErrorIs(t, err, mcp.ErrToolNameTaken)
+		assert.Nil(t, pack)
+		expected := []string{currentTimeToolName}
+		result := fn.Map(toolBox.Tools(), func(tool llm.Tool) string { return tool.Name })
+		assert.Equal(t, expected, result)
 	})
 
 	t.Run("removes the three tools on close", func(t *testing.T) {

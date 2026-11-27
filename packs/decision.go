@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/decision"
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -43,22 +42,11 @@ The answer is advice, not a verdict: weigh it against what you know, and say
 when you went against it.`
 
 type decisionPack struct {
-	toolBox *tools.ToolBox
-	names   []string
-	once    sync.Once
+	registeredTools
+	client *decision.Decision
 }
 
-func (p *decisionPack) Close() error {
-	p.once.Do(func() {
-		for _, name := range p.names {
-			p.toolBox.Remove(name)
-		}
-	})
-
-	return nil
-}
-
-func (p *decisionPack) Instructions(_ context.Context) *mcp.Instruction {
+func (p *decisionPack) Instructions() *mcp.Instruction {
 	return &mcp.Instruction{
 		Name: "decision",
 		Text: decisionInstruction,
@@ -101,11 +89,26 @@ type levelProbability struct {
 // fewer than two levels, fail with [decision.ErrInvalidQuestion] before the
 // provider is called. Errors from [decision.Decision.Ask] are returned unchanged.
 //
-// The caller owns client, so [ToolPack.Close] only unregisters. If m rejects a
-// registration, DecisionTools returns the error from [tools.ToolBox.Add] and
-// leaves the tools it already registered in place.
+// The caller owns client, so [ToolPack.Close] only unregisters. If one of the
+// tool names is already in m, DecisionTools returns [mcp.ErrToolNameTaken] and
+// registers nothing.
 func DecisionTools(m *tools.ToolBox, client *decision.Decision) (ToolPack, error) {
-	yesNoTool := llm.Tool{
+	pack := &decisionPack{client: client}
+
+	err := pack.register(m, []registration{
+		{tool: yesNoTool(), handler: pack.askYesNo},
+		{tool: choiceTool(), handler: pack.askChoice},
+		{tool: scoreTool(), handler: pack.askScore},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return pack, nil
+}
+
+func yesNoTool() llm.Tool {
+	return llm.Tool{
 		Name: decisionYesNoToolName,
 		Description: "Ask a classifier a yes/no question about an input, instead of " +
 			"judging it yourself. Returns {\"yes_probability\": p}, the probability that the answer is " +
@@ -118,8 +121,10 @@ func DecisionTools(m *tools.ToolBox, client *decision.Decision) (ToolPack, error
 			String(falseArg, "what a no means", true).
 			Build(),
 	}
+}
 
-	choiceTool := llm.Tool{
+func choiceTool() llm.Tool {
+	return llm.Tool{
 		Name: decisionChoiceToolName,
 		Description: "Ask a classifier to pick one of several options for an input, " +
 			"instead of choosing yourself. Returns {\"selected\", \"probabilities\", \"confidence\"}: the " +
@@ -134,8 +139,10 @@ func DecisionTools(m *tools.ToolBox, client *decision.Decision) (ToolPack, error
 				String(optionDescriptionArg, "what the option covers", false)).
 			Build(),
 	}
+}
 
-	scoreTool := llm.Tool{
+func scoreTool() llm.Tool {
+	return llm.Tool{
 		Name: decisionScoreToolName,
 		Description: "Ask a classifier to rate an input against ordered levels, instead of " +
 			"rating it yourself. Returns {\"score\", \"probabilities\", \"confidence\"}: a " +
@@ -149,26 +156,9 @@ func DecisionTools(m *tools.ToolBox, client *decision.Decision) (ToolPack, error
 			ArrayOfStrings(levelsArg, "a description of each level, from lowest to highest", true).
 			Build(),
 	}
-
-	names, err := register(m, []registration{
-		{tool: yesNoTool, handler: func(ctx context.Context, args map[string]any) (string, error) {
-			return askYesNo(ctx, client, args)
-		}},
-		{tool: choiceTool, handler: func(ctx context.Context, args map[string]any) (string, error) {
-			return askChoice(ctx, client, args)
-		}},
-		{tool: scoreTool, handler: func(ctx context.Context, args map[string]any) (string, error) {
-			return askScore(ctx, client, args)
-		}},
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return &decisionPack{toolBox: m, names: names}, nil
 }
 
-func askYesNo(ctx context.Context, client *decision.Decision, args map[string]any) (string, error) {
+func (p *decisionPack) askYesNo(ctx context.Context, args map[string]any) (string, error) {
 	arguments := tools.NewArguments(args)
 
 	input, instructions, err := inputAndInstructions(arguments)
@@ -186,7 +176,7 @@ func askYesNo(ctx context.Context, client *decision.Decision, args map[string]an
 		return "", err
 	}
 
-	answer, err := askOne[decision.YesNoAnswer](ctx, client, input, question)
+	answer, err := askOne[decision.YesNoAnswer](ctx, p.client, input, question)
 	if err != nil {
 		return "", err
 	}
@@ -194,7 +184,7 @@ func askYesNo(ctx context.Context, client *decision.Decision, args map[string]an
 	return toJSON(yesNoResult{YesProbability: answer.Value})
 }
 
-func askChoice(ctx context.Context, client *decision.Decision, args map[string]any) (string, error) {
+func (p *decisionPack) askChoice(ctx context.Context, args map[string]any) (string, error) {
 	arguments := tools.NewArguments(args)
 
 	input, instructions, err := inputAndInstructions(arguments)
@@ -227,7 +217,7 @@ func askChoice(ctx context.Context, client *decision.Decision, args map[string]a
 		question.Options[name] = description
 	}
 
-	answer, err := askOne[decision.ChoiceAnswer](ctx, client, input, question)
+	answer, err := askOne[decision.ChoiceAnswer](ctx, p.client, input, question)
 	if err != nil {
 		return "", err
 	}
@@ -239,7 +229,7 @@ func askChoice(ctx context.Context, client *decision.Decision, args map[string]a
 	})
 }
 
-func askScore(ctx context.Context, client *decision.Decision, args map[string]any) (string, error) {
+func (p *decisionPack) askScore(ctx context.Context, args map[string]any) (string, error) {
 	arguments := tools.NewArguments(args)
 
 	input, instructions, err := inputAndInstructions(arguments)
@@ -254,7 +244,7 @@ func askScore(ctx context.Context, client *decision.Decision, args map[string]an
 
 	question := decision.Score{Instructions: instructions, Levels: levels}
 
-	answer, err := askOne[decision.ScoreAnswer](ctx, client, input, question)
+	answer, err := askOne[decision.ScoreAnswer](ctx, p.client, input, question)
 	if err != nil {
 		return "", err
 	}

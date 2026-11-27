@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/jjmrocha/ai-toolkit/internal/command"
@@ -32,19 +31,10 @@ take each command from the user's instructions or the repository's own Makefile,
 README or CI configuration rather than inventing one.`
 
 type shellPack struct {
-	toolBox *tools.ToolBox
-	once    sync.Once
+	registeredTools
 }
 
-func (p *shellPack) Close() error {
-	p.once.Do(func() {
-		p.toolBox.Remove(shellToolName)
-	})
-
-	return nil
-}
-
-func (p *shellPack) Instructions(_ context.Context) *mcp.Instruction {
+func (p *shellPack) Instructions() *mcp.Instruction {
 	return &mcp.Instruction{
 		Name: "shell",
 		Text: shellInstruction,
@@ -52,9 +42,8 @@ func (p *shellPack) Instructions(_ context.Context) *mcp.Instruction {
 }
 
 // ShellTools registers "shell_run" in m, which runs a command line with
-// /bin/sh. Nothing is launched, so [ToolPack.Close] only unregisters. If m
-// rejects the registration, ShellTools returns the error from
-// [tools.ToolBox.Add].
+// /bin/sh. Nothing is launched, so [ToolPack.Close] only unregisters. If
+// "shell_run" is already in m, ShellTools returns [mcp.ErrToolNameTaken].
 //
 // Commands run with the program's authority: its whole filesystem, its
 // environment and any credentials in it. Register it only for a model you would
@@ -79,12 +68,15 @@ func ShellTools(m *tools.ToolBox) (ToolPack, error) {
 				strconv.FormatInt(defaultShellTimeout.Milliseconds(), 10), false).
 			Build(),
 	}
-	err := m.Add(tool, runShellCommand)
+	pack := &shellPack{}
+	shellRegistration := registration{tool: tool, handler: runShellCommand}
+
+	err := pack.register(m, []registration{shellRegistration})
 	if err != nil {
 		return nil, err
 	}
 
-	return &shellPack{toolBox: m}, nil
+	return pack, nil
 }
 
 func runShellCommand(ctx context.Context, args map[string]any) (string, error) {
@@ -131,13 +123,12 @@ func shellTimeout(arguments *tools.Arguments) (time.Duration, error) {
 		return 0, err
 	}
 
-	timeout := time.Duration(millis) * time.Millisecond
-	if timeout <= 0 || timeout > maxShellTimeout {
-		return 0, fmt.Errorf("%w: %d ms, expected 1 to %d", ErrInvalidTimeout, millis,
-			maxShellTimeout.Milliseconds())
+	maxMillis := maxShellTimeout.Milliseconds()
+	if millis < 1 || int64(millis) > maxMillis {
+		return 0, fmt.Errorf("%w: %d ms, expected 1 to %d", ErrInvalidTimeout, millis, maxMillis)
 	}
 
-	return timeout, nil
+	return time.Duration(millis) * time.Millisecond, nil
 }
 
 func renderShellTimeout(timeout time.Duration) string {

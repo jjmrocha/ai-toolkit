@@ -11,9 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/internal/search"
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -66,15 +66,13 @@ type FileConfig struct {
 }
 
 type filePack struct {
-	toolBox  *tools.ToolBox
+	registeredTools
 	root     *os.Root
 	path     string
 	readOnly bool
-	names    []string
-	once     sync.Once
 }
 
-func (p *filePack) Instructions(_ context.Context) *mcp.Instruction {
+func (p *filePack) Instructions() *mcp.Instruction {
 	text := fmt.Sprintf(fileInstruction, p.path)
 	if !p.readOnly {
 		text += " " + fileWriteInstruction
@@ -87,17 +85,9 @@ func (p *filePack) Instructions(_ context.Context) *mcp.Instruction {
 }
 
 func (p *filePack) Close() error {
-	var err error
+	_ = p.registeredTools.Close()
 
-	p.once.Do(func() {
-		for _, name := range p.names {
-			p.toolBox.Remove(name)
-		}
-
-		err = p.root.Close()
-	})
-
-	return err
+	return p.root.Close()
 }
 
 // FileTools registers seven tools in m that work on the files under
@@ -117,7 +107,8 @@ func (p *filePack) Close() error {
 // and deleting.
 //
 // [ToolPack.Close] removes the tools and closes the folder. FileTools returns an
-// error, and registers nothing, if the folder cannot be opened.
+// error, and registers nothing, if the folder cannot be opened, and
+// [mcp.ErrToolNameTaken] if one of the tool names is already in m.
 //
 // The confinement is [os.Root]: a path that climbs out, is absolute, or leaves
 // through a symbolic link is refused. That is what separates this pack from
@@ -142,14 +133,44 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 		return nil, fmt.Errorf("opening root: %w", err)
 	}
 
-	pack := filePack{
-		toolBox:  m,
+	pack := &filePack{
 		root:     opened,
 		path:     absPath,
 		readOnly: cfg.ReadOnly,
 	}
 
-	readTool := llm.Tool{
+	registrations := pack.readRegistrations()
+	if !cfg.ReadOnly {
+		registrations = append(registrations, pack.writeRegistrations()...)
+	}
+
+	if err = pack.register(m, registrations); err != nil {
+		_ = opened.Close()
+		return nil, err
+	}
+
+	return pack, nil
+}
+
+func (p *filePack) readRegistrations() []registration {
+	return []registration{
+		{tool: readFileTool(), handler: p.readFile},
+		{tool: listDirTool(), handler: p.listDir},
+		{tool: searchFilesTool(), handler: p.searchFiles},
+		{tool: workdirTool(), handler: p.workdir},
+	}
+}
+
+func (p *filePack) writeRegistrations() []registration {
+	return []registration{
+		{tool: writeFileTool(), handler: p.writeFile},
+		{tool: editFileTool(), handler: p.editFile},
+		{tool: deleteFileTool(), handler: p.deleteFile},
+	}
+}
+
+func readFileTool() llm.Tool {
+	return llm.Tool{
 		Name: readToolName,
 		Description: "Read a text file, one page at a time. The result carries the lines returned and how " +
 			"many the file holds, so a file longer than one page is read by calling again with a larger " +
@@ -161,7 +182,10 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 				strconv.Itoa(defaultReadLines), false).
 			Build(),
 	}
-	writeTool := llm.Tool{
+}
+
+func writeFileTool() llm.Tool {
+	return llm.Tool{
 		Name: writeToolName,
 		Description: "Write a text file, replacing whatever it held. Folders the path needs are created. " +
 			"Use it for a new file or a rewrite. The result names the file twice, as the path given here " +
@@ -171,7 +195,10 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 			String(contentArg, "The full content of the file", true).
 			Build(),
 	}
-	editTool := llm.Tool{
+}
+
+func editFileTool() llm.Tool {
+	return llm.Tool{
 		Name: editToolName,
 		Description: "Change part of a text file by replacing one piece of text with another. The text to " +
 			"replace must appear exactly once in the file, so include enough of its surroundings to be " +
@@ -183,7 +210,10 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 			String(newStringArg, "The text to put in its place", true).
 			Build(),
 	}
-	listTool := llm.Tool{
+}
+
+func listDirTool() llm.Tool {
+	return llm.Tool{
 		Name: listToolName,
 		Description: "List what a folder holds, sorted by name: one element per entry, carrying its name, " +
 			"its size in bytes for a file, and its full path, which is the one to hand to a tool that " +
@@ -193,7 +223,10 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 				"defaulting to that folder itself", false).
 			Build(),
 	}
-	searchTool := llm.Tool{
+}
+
+func searchFilesTool() llm.Tool {
+	return llm.Tool{
 		Name: searchToolName,
 		Description: "Search the files of a folder for the lines matching a regular expression, and " +
 			"return each one with the file it came from and its line number. Use it to find which file " +
@@ -212,7 +245,10 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 				strconv.Itoa(maxSearchMatches), false).
 			Build(),
 	}
-	deleteTool := llm.Tool{
+}
+
+func deleteFileTool() llm.Tool {
+	return llm.Tool{
 		Name: deleteToolName,
 		Description: "Delete a file, or a folder that is already empty. A folder that still holds anything " +
 			"is kept, so its contents are deleted one by one or not at all. What is deleted does not come " +
@@ -222,32 +258,16 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 				"confined to", true).
 			Build(),
 	}
-	workdirTool := llm.Tool{
+}
+
+func workdirTool() llm.Tool {
+	return llm.Tool{
 		Name: workdirToolName,
 		Description: "Return the absolute path of the folder these tools work in. The file tools take " +
 			"paths relative to it, so use this to build the full path of a file for a tool that works " +
 			"outside this folder.",
 		Schema: tools.NewObjectBuilder().Build(),
 	}
-	registrations := []registration{
-		{tool: readTool, handler: pack.readFile},
-		{tool: listTool, handler: pack.listDir},
-		{tool: searchTool, handler: pack.searchFiles},
-		{tool: workdirTool, handler: pack.workdir},
-	}
-	if !cfg.ReadOnly {
-		writeRegistration := registration{tool: writeTool, handler: pack.writeFile}
-		editRegistration := registration{tool: editTool, handler: pack.editFile}
-		deleteRegistration := registration{tool: deleteTool, handler: pack.deleteFile}
-		registrations = append(registrations, writeRegistration, editRegistration, deleteRegistration)
-	}
-
-	pack.names, err = register(m, registrations)
-	if err != nil {
-		return nil, err
-	}
-
-	return &pack, nil
 }
 
 func (p *filePack) workdir(_ context.Context, _ map[string]any) (string, error) {
@@ -304,10 +324,8 @@ func (p *filePack) writeFile(_ context.Context, args map[string]any) (string, er
 		return "", err
 	}
 
-	if dir := filepath.Dir(path); dir != "." {
-		if err = p.root.MkdirAll(dir, 0o700); err != nil {
-			return "", fmt.Errorf("writing %q: %w", path, err)
-		}
+	if err = p.root.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("writing %q: %w", path, err)
 	}
 
 	if err = p.root.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -365,7 +383,7 @@ func (p *filePack) listDir(_ context.Context, args map[string]any) (string, erro
 		return "", err
 	}
 
-	entries, err := fs.ReadDir(p.root.FS(), path)
+	entries, err := p.readDir(path)
 	if err != nil {
 		return "", fmt.Errorf("listing %q: %w", path, err)
 	}
@@ -390,6 +408,24 @@ func (p *filePack) listDir(_ context.Context, args map[string]any) (string, erro
 	}
 
 	return renderDir(path, lines), nil
+}
+
+func (p *filePack) readDir(path string) ([]fs.DirEntry, error) {
+	dir, err := p.root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = dir.Close() }()
+
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+
+	return entries, nil
 }
 
 func renderFileEntry(name string, size int64, path string) string {
@@ -446,12 +482,15 @@ func (p *filePack) searchFiles(ctx context.Context, args map[string]any) (string
 		return "", err
 	}
 
-	if _, err = p.root.Stat(path); err != nil {
+	folder, err := p.root.OpenRoot(path)
+	if err != nil {
 		return "", fmt.Errorf("searching %q: %w", path, err)
 	}
 
+	defer func() { _ = folder.Close() }()
+
 	result, err := search.Files(ctx, search.Config{
-		Dir:          p.fullPath(path),
+		Root:         folder,
 		Pattern:      pattern,
 		Glob:         glob,
 		Recursive:    recursive,
@@ -466,10 +505,10 @@ func (p *filePack) searchFiles(ctx context.Context, args map[string]any) (string
 		return "", fmt.Errorf("searching %q: %w", path, err)
 	}
 
-	return p.renderSearch(result), nil
+	return renderSearch(path, result), nil
 }
 
-func (p *filePack) renderSearch(result *search.Result) string {
+func renderSearch(folder string, result *search.Result) string {
 	var listing strings.Builder
 
 	files := 0
@@ -479,7 +518,7 @@ func (p *filePack) renderSearch(result *search.Result) string {
 	for _, match := range result.Matches {
 		if match.Path != previous {
 			previous = match.Path
-			entry = p.relativePath(match.Path)
+			entry = filepath.Join(folder, match.Path)
 			files++
 		}
 
@@ -490,15 +529,6 @@ func (p *filePack) renderSearch(result *search.Result) string {
 	open := fmt.Sprintf(`<search matches="%d" files="%d"%s>`, len(result.Matches), files, truncatedAttr(result.Truncated))
 
 	return open + "\n" + listing.String() + "</search>"
-}
-
-func (p *filePack) relativePath(path string) string {
-	entry, err := filepath.Rel(p.path, path)
-	if err != nil {
-		return path
-	}
-
-	return entry
 }
 
 func renderMatch(path string, match search.Match) string {

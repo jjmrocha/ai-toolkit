@@ -98,7 +98,7 @@ func serenaMCPConfig(cfg CodingConfig) mcp.ClientConfig {
 
 	mcpConfig := mcp.ClientConfig{
 		Name:         serenaName,
-		Command:      "uvx",
+		Command:      uvxCommand,
 		Args:         args,
 		NoToolPrefix: cfg.NoToolPrefix,
 		ExcludedTools: []string{
@@ -121,13 +121,6 @@ func serenaMCPConfig(cfg CodingConfig) mcp.ClientConfig {
 	}
 
 	return mcpConfig
-}
-
-type codingTools struct {
-	mcp          *mcp.Client
-	project      string
-	readOnly     bool
-	noToolPrefix bool
 }
 
 // CodingTools registers the tools of Serena (https://github.com/oraios/serena)
@@ -174,27 +167,20 @@ func CodingTools(ctx context.Context, m *tools.ToolBox, cfg CodingConfig) (ToolP
 		return nil, err
 	}
 
-	pack := codingTools{
-		mcp:          client,
-		project:      cfg.Project,
-		readOnly:     cfg.ReadOnly,
-		noToolPrefix: cfg.NoToolPrefix,
-	}
-
-	return &pack, nil
+	return &mcpPack{client: client, instruction: codingInstruction(cfg)}, nil
 }
 
-func (c *codingTools) Instructions(_ context.Context) *mcp.Instruction {
-	text := fmt.Sprintf(serenaInstruction, c.project)
-	if !c.noToolPrefix {
+func codingInstruction(cfg CodingConfig) *mcp.Instruction {
+	text := fmt.Sprintf(serenaInstruction, cfg.Project)
+	if !cfg.NoToolPrefix {
 		text += "\n\n" + serenaQueryPrefixInstruction
 	}
 
-	if !c.readOnly {
+	if !cfg.ReadOnly {
 		text += "\n\n" + serenaEditInstruction
 	}
 
-	if c.noToolPrefix {
+	if cfg.NoToolPrefix {
 		text = strings.ReplaceAll(text, serenaName+"__", "")
 	}
 
@@ -202,10 +188,4 @@ func (c *codingTools) Instructions(_ context.Context) *mcp.Instruction {
 		Name: serenaName,
 		Text: text,
 	}
-}
-
-func (c *codingTools) Close() error {
-	c.mcp.Close()
-
-	return nil
 }

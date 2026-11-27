@@ -25,7 +25,7 @@ func TestDecisionToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		expected := &mcp.Instruction{Name: "decision", Text: decisionInstruction}
 		assert.Equal(t, expected, result)
@@ -39,7 +39,7 @@ func TestDecisionToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, pack.Close())
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		expected := &mcp.Instruction{Name: "decision", Text: decisionInstruction}
 		assert.Equal(t, expected, result)

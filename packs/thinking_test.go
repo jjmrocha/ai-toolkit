@@ -6,12 +6,10 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-var _ ToolPack = (*thinkingTools)(nil)
-
 func TestSequentialThinkingMCPConfig(t *testing.T) {
 	t.Run("starts the sequential-thinking server with npx", func(t *testing.T) {
 		// when
-		result := SequentialThinkingMCPConfig()
+		result := sequentialThinkingMCPConfig()
 		// then
 		assert.Equal(t, "thinking", result.Name)
 		assert.Equal(t, "npx", result.Command)
@@ -19,9 +17,9 @@ func TestSequentialThinkingMCPConfig(t *testing.T) {
 
 	t.Run("shares nothing between calls", func(t *testing.T) {
 		// given
-		expected := SequentialThinkingMCPConfig()
+		expected := sequentialThinkingMCPConfig()
 		// when
-		result := SequentialThinkingMCPConfig()
+		result := sequentialThinkingMCPConfig()
 		result.Args[1] = "@modelcontextprotocol/server-sequential-thinking@1.0.0"
 		// then
 		assert.NotEqual(t, result.Args, expected.Args)

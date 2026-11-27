@@ -86,7 +86,7 @@ func TestShellToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		expected := &mcp.Instruction{Name: "shell", Text: shellInstruction}
 		assert.Equal(t, expected, result)
@@ -99,7 +99,7 @@ func TestShellToolsInstructions(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, pack.Close())
 		// when
-		result := pack.Instructions(t.Context())
+		result := pack.Instructions()
 		// then
 		expected := &mcp.Instruction{Name: "shell", Text: shellInstruction}
 		assert.Equal(t, expected, result)
@@ -208,6 +208,11 @@ func TestShellRunTool(t *testing.T) {
 			{
 				name:     "with a timeout over the ceiling",
 				args:     map[string]any{"command": "echo hello", "timeout_ms": float64(600001)},
+				expected: ErrInvalidTimeout,
+			},
+			{
+				name:     "with a timeout too large for a duration",
+				args:     map[string]any{"command": "echo hello", "timeout_ms": float64(18446744073710)},
 				expected: ErrInvalidTimeout,
 			},
 			{
