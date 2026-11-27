@@ -201,3 +201,25 @@ func TestRun(t *testing.T) {
 		assert.Equal(t, expected, result.Output)
 	})
 }
+
+func TestRunResultString(t *testing.T) {
+	t.Run("renders the exit status and the output", func(t *testing.T) {
+		// given
+		runResult := RunResult{ExitCode: 3, Output: []string{"one", "two"}}
+		// when
+		result := runResult.String()
+		// then
+		expected := "exit status: 3\n<output>\none\ntwo\n</output>"
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("marks output that was cut", func(t *testing.T) {
+		// given
+		runResult := RunResult{Output: []string{"one"}, Truncated: true}
+		// when
+		result := runResult.String()
+		// then
+		expected := "exit status: 0\n<output truncated=\"true\">\none\n</output>"
+		assert.Equal(t, expected, result)
+	})
+}

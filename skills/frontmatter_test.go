@@ -12,23 +12,23 @@ func TestParseFrontmatter(t *testing.T) {
 		// given
 		content := "---\nname: git-release\ndescription: Draft release notes\n---\n\nDo the thing.\n"
 		// when
-		name, description, body, err := parseFrontmatter(content)
+		result, body, err := parseFrontmatter(content)
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, "git-release", name)
-		assert.Equal(t, "Draft release notes", description)
-		assert.Equal(t, "Do the thing.\n", body)
+		expected := frontmatter{Name: "git-release", Description: "Draft release notes"}
+		assert.Equal(t, expected, result)
+		assert.Equal(t, "\nDo the thing.\n", body)
 	})
 
 	t.Run("keeps colons inside a quoted value", func(t *testing.T) {
 		// given
 		content := "---\nname: review\ndescription: \"Use when auditing: diffs, PRs — or a branch\"\n---\nbody\n"
 		// when
-		_, result, _, err := parseFrontmatter(content)
+		result, _, err := parseFrontmatter(content)
 		// then
 		require.NoError(t, err)
 		expected := "Use when auditing: diffs, PRs — or a branch"
-		assert.Equal(t, expected, result)
+		assert.Equal(t, expected, result.Description)
 	})
 
 	t.Run("strips surrounding quotes", func(t *testing.T) {
@@ -45,10 +45,10 @@ func TestParseFrontmatter(t *testing.T) {
 				// given
 				content := "---\nname: skill\n" + tc.line + "\n---\nbody\n"
 				// when
-				_, result, _, err := parseFrontmatter(content)
+				result, _, err := parseFrontmatter(content)
 				// then
 				require.NoError(t, err)
-				assert.Equal(t, tc.expected, result)
+				assert.Equal(t, tc.expected, result.Description)
 			})
 		}
 	})
@@ -66,10 +66,10 @@ func TestParseFrontmatter(t *testing.T) {
 		for name, tc := range tests {
 			t.Run(name, func(t *testing.T) {
 				// when
-				_, result, _, err := parseFrontmatter(tc.content)
+				result, _, err := parseFrontmatter(tc.content)
 				// then
 				require.NoError(t, err)
-				assert.Equal(t, tc.expected, result)
+				assert.Equal(t, tc.expected, result.Description)
 			})
 		}
 	})
@@ -81,14 +81,15 @@ func TestParseFrontmatter(t *testing.T) {
 			"sequence":       "---\nname: skill\ndescription: does things\nallowed-tools:\n  - Read\n  - Bash\n---\nbody\n",
 		}
 
+		expected := frontmatter{Name: "skill", Description: "does things"}
+
 		for name, content := range tests {
 			t.Run(name, func(t *testing.T) {
 				// when
-				name, description, _, err := parseFrontmatter(content)
+				result, _, err := parseFrontmatter(content)
 				// then
 				require.NoError(t, err)
-				assert.Equal(t, "skill", name)
-				assert.Equal(t, "does things", description)
+				assert.Equal(t, expected, result)
 			})
 		}
 	})
@@ -96,50 +97,42 @@ func TestParseFrontmatter(t *testing.T) {
 	t.Run("skips blank lines inside the frontmatter", func(t *testing.T) {
 		// given
 		content := "---\nname: skill\n\ndescription: does things\n---\nbody\n"
+		expected := frontmatter{Name: "skill", Description: "does things"}
 		// when
-		name, description, _, err := parseFrontmatter(content)
+		result, _, err := parseFrontmatter(content)
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, "skill", name)
-		assert.Equal(t, "does things", description)
-	})
-
-	t.Run("trims leading blank lines from the body", func(t *testing.T) {
-		// given
-		content := "---\nname: skill\ndescription: does things\n---\n\n\n# Heading\n\ntext\n"
-		// when
-		_, _, result, err := parseFrontmatter(content)
-		// then
-		require.NoError(t, err)
-		expected := "# Heading\n\ntext\n"
 		assert.Equal(t, expected, result)
 	})
 
 	t.Run("reads a file with carriage returns", func(t *testing.T) {
 		// given
 		content := "---\r\nname: skill\r\ndescription: does things\r\n---\r\nbody\r\n"
+		expected := frontmatter{Name: "skill", Description: "does things"}
 		// when
-		name, description, _, err := parseFrontmatter(content)
+		result, _, err := parseFrontmatter(content)
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, "skill", name)
-		assert.Equal(t, "does things", description)
+		assert.Equal(t, expected, result)
 	})
 
-	t.Run("returns an empty value when a key carries none", func(t *testing.T) {
-		tests := map[string]string{
-			"key absent": "---\nname: skill\n---\nbody\n",
-			"key empty":  "---\nname: skill\ndescription:\n---\nbody\n",
+	t.Run("rejects a key that carries no value", func(t *testing.T) {
+		tests := map[string]struct {
+			content  string
+			expected error
+		}{
+			"name absent":        {content: "---\ndescription: does things\n---\nbody\n", expected: ErrNameRequired},
+			"name empty":         {content: "---\nname:\ndescription: does things\n---\nbody\n", expected: ErrNameRequired},
+			"description absent": {content: "---\nname: skill\n---\nbody\n", expected: ErrDescriptionRequired},
+			"description empty":  {content: "---\nname: skill\ndescription:\n---\nbody\n", expected: ErrDescriptionRequired},
 		}
 
-		for name, content := range tests {
+		for name, tc := range tests {
 			t.Run(name, func(t *testing.T) {
 				// when
-				name, description, _, err := parseFrontmatter(content)
+				_, _, err := parseFrontmatter(tc.content)
 				// then
-				require.NoError(t, err)
-				assert.Equal(t, "skill", name)
-				assert.Empty(t, description)
+				assert.ErrorIs(t, err, tc.expected)
 			})
 		}
 	})
@@ -160,7 +153,7 @@ func TestParseFrontmatter(t *testing.T) {
 		for name, content := range tests {
 			t.Run(name, func(t *testing.T) {
 				// when
-				_, _, _, err := parseFrontmatter(content)
+				_, _, err := parseFrontmatter(content)
 				// then
 				assert.ErrorIs(t, err, ErrInvalidFrontmatter)
 			})

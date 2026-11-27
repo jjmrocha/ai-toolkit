@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -123,7 +122,7 @@ func runShellCommand(ctx context.Context, args map[string]any) (string, error) {
 		return "", fmt.Errorf("executing %q: %w", commandLine, err)
 	}
 
-	return renderShellResult(result), nil
+	return result.String(), nil
 }
 
 func shellTimeout(arguments *tools.Arguments) (time.Duration, error) {
@@ -144,17 +143,4 @@ func shellTimeout(arguments *tools.Arguments) (time.Duration, error) {
 func renderShellTimeout(timeout time.Duration) string {
 	return "timed out after " + strconv.FormatInt(timeout.Milliseconds(), 10) +
 		" ms, retry with a larger " + timeoutArg + " if the command needs longer"
-}
-
-func renderShellResult(result *command.RunResult) string {
-	open := fmt.Sprintf(`<output%s>`, truncatedAttr(result.Truncated))
-
-	lines := []string{
-		"exit status: " + strconv.Itoa(result.ExitCode),
-		open,
-		strings.Join(result.Output, "\n"),
-		"</output>",
-	}
-
-	return strings.Join(lines, "\n")
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
+	"strings"
 )
 
 // RunConfig describes the command [Run] launches. Path and Args run through
@@ -38,6 +40,25 @@ type RunResult struct {
 	// [RunConfig.MaxOutputBytes]. Output then holds only the start, and ExitCode
 	// reflects the kill, not the command.
 	Truncated bool
+}
+
+// String renders the result as the text a tool returns to a model: the exit
+// status, then the output inside <output> tags, marked truncated="true" when
+// [RunConfig.MaxOutputBytes] cut it.
+func (r *RunResult) String() string {
+	open := "<output>"
+	if r.Truncated {
+		open = `<output truncated="true">`
+	}
+
+	lines := []string{
+		"exit status: " + strconv.Itoa(r.ExitCode),
+		open,
+		strings.Join(r.Output, "\n"),
+		"</output>",
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 // Run launches the command, collects its output until it ends, and waits for

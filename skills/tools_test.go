@@ -98,6 +98,16 @@ func TestCollectionRegisterTools(t *testing.T) {
 		// then
 		assert.Contains(t, toolNames(toolBox), "echo")
 	})
+
+	t.Run("registers nothing when the collection is empty", func(t *testing.T) {
+		// given
+		collection := NewCollection()
+		toolBox := tools.NewToolBox()
+		// when
+		collection.RegisterTools(toolBox)
+		// then
+		assert.Empty(t, toolNames(toolBox))
+	})
 }
 
 func TestCollectionUnregisterTools(t *testing.T) {

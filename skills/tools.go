@@ -33,8 +33,13 @@ const defaultExecuteTimeout = 2 * time.Minute
 // RegisterTools adds three tools to tb: "skill_load", "skill_load_file" and
 // "skill_execute_file", which load a skill's instructions, read the files it
 // ships, and run them. The names are reserved: a tool already registered under
-// one of them is replaced. [Collection.UnregisterTools] removes them.
+// one of them is replaced. It adds nothing when the collection is empty.
+// [Collection.UnregisterTools] removes them.
 func (c *Collection) RegisterTools(tb *tools.ToolBox) {
+	if len(c.Skills()) == 0 {
+		return
+	}
+
 	loadTool := llm.Tool{
 		Name: loadToolName,
 		Description: "Load a specialized skill when the task at hand matches one of the available skills. " +
@@ -108,37 +113,21 @@ func (c *Collection) loadSkill(_ context.Context, args map[string]any) (string, 
 }
 
 func (c *Collection) loadSkillFile(_ context.Context, args map[string]any) (string, error) {
-	arguments := tools.NewArguments(args)
-
-	name, err := arguments.GetString(skillNameArg)
+	s, path, err := c.requestedFile(tools.NewArguments(args))
 	if err != nil {
 		return "", err
 	}
 
-	path, err := arguments.GetString(pathArg)
+	root, err := os.OpenRoot(s.dir)
 	if err != nil {
-		return "", err
-	}
-
-	s, err := c.lookup(name)
-	if err != nil {
-		return "", err
-	}
-
-	if err = s.checkFile(path); err != nil {
-		return "", err
-	}
-
-	root, err := os.OpenRoot(s.skillPath)
-	if err != nil {
-		return "", fmt.Errorf("opening folder of skill %q: %w", name, hidePath(err))
+		return "", fmt.Errorf("opening folder of skill %q: %w", s.name, hidePath(err))
 	}
 
 	defer func() { _ = root.Close() }()
 
 	content, err := fs.ReadFile(root.FS(), path)
 	if err != nil {
-		return "", fmt.Errorf("reading %q from skill %q: %w", path, name, err)
+		return "", fmt.Errorf("reading %q from skill %q: %w", path, s.name, err)
 	}
 
 	return string(content), nil
@@ -147,12 +136,7 @@ func (c *Collection) loadSkillFile(_ context.Context, args map[string]any) (stri
 func (c *Collection) executeSkillFile(ctx context.Context, args map[string]any) (string, error) {
 	arguments := tools.NewArguments(args)
 
-	name, err := arguments.GetString(skillNameArg)
-	if err != nil {
-		return "", err
-	}
-
-	scriptPath, err := arguments.GetString(pathArg)
+	s, scriptPath, err := c.requestedFile(arguments)
 	if err != nil {
 		return "", err
 	}
@@ -162,34 +146,48 @@ func (c *Collection) executeSkillFile(ctx context.Context, args map[string]any) 
 		return "", err
 	}
 
-	s, err := c.lookup(name)
-	if err != nil {
-		return "", err
-	}
-
-	if err = s.checkFile(scriptPath); err != nil {
-		return "", err
-	}
-
 	runCtx, cancel := ictx.WithTimeout(ctx, c.executeTimeout)
 	defer cancel()
 
 	result, err := command.Run(runCtx, command.RunConfig{
-		Path:           filepath.Join(s.skillPath, scriptPath),
+		Path:           filepath.Join(s.dir, scriptPath),
 		Args:           fileArgs,
-		Dir:            s.skillPath,
+		Dir:            s.dir,
 		MaxOutputBytes: maxOutputBytes,
-		Env:            command.InheritedEnv([]string{}),
+		Env:            command.InheritedEnv(nil),
 	})
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return renderExecuteTimeout(c.executeTimeout), nil
 		}
 
-		return "", fmt.Errorf("executing %q from skill %q: %w", scriptPath, name, hidePath(err))
+		return "", fmt.Errorf("executing %q from skill %q: %w", scriptPath, s.name, hidePath(err))
 	}
 
-	return renderExecution(result), nil
+	return result.String(), nil
+}
+
+func (c *Collection) requestedFile(arguments *tools.Arguments) (skill, string, error) {
+	name, err := arguments.GetString(skillNameArg)
+	if err != nil {
+		return skill{}, "", err
+	}
+
+	path, err := arguments.GetString(pathArg)
+	if err != nil {
+		return skill{}, "", err
+	}
+
+	s, err := c.lookup(name)
+	if err != nil {
+		return skill{}, "", err
+	}
+
+	if err = s.checkFile(path); err != nil {
+		return skill{}, "", err
+	}
+
+	return s, path, nil
 }
 
 func hidePath(err error) error {
@@ -211,20 +209,4 @@ func (s skill) checkFile(path string) error {
 
 func renderExecuteTimeout(timeout time.Duration) string {
 	return "timed out after " + strconv.FormatInt(timeout.Milliseconds(), 10) + " ms"
-}
-
-func renderExecution(result *command.RunResult) string {
-	open := "<output>"
-	if result.Truncated {
-		open = `<output truncated="true">`
-	}
-
-	lines := []string{
-		"exit status: " + strconv.Itoa(result.ExitCode),
-		open,
-		strings.Join(result.Output, "\n"),
-		"</output>",
-	}
-
-	return strings.Join(lines, "\n")
 }

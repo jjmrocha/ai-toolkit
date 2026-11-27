@@ -37,11 +37,13 @@ var defaultEnvPrefixes = []string{"LC_"}
 // the credentials in the caller's environment.
 //
 // A name in extra that the caller does not set is skipped, not passed empty.
-// The result is sorted, ready for [ProcessConfig.Env] and [RunConfig.Env].
+// The result is sorted, ready for [ProcessConfig.Env] and [RunConfig.Env]. It is
+// never nil, so a caller with none of these variables set passes no environment
+// rather than its whole one.
 func InheritedEnv(extra []string) []string {
 	allowed := sets.New(append(slices.Clone(defaultEnvNames), extra...)...)
 
-	var env []string
+	env := make([]string, 0)
 
 	for _, entry := range os.Environ() {
 		name, _, found := strings.Cut(entry, "=")

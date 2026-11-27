@@ -22,7 +22,7 @@ type skill struct {
 	name        string
 	description string
 	body        string
-	skillPath   string
+	dir         string
 	files       []string
 }
 
@@ -79,11 +79,6 @@ func readSkill(path string) (skill, error) {
 		return skill{}, fmt.Errorf("%w: %q", ErrSkillFolderNotFound, path)
 	}
 
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
-		return skill{}, fmt.Errorf("%w: %q", ErrSkillFolderNotFound, path)
-	}
-
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return skill{}, fmt.Errorf("%w: %q", ErrSkillFolderNotFound, path)
@@ -100,17 +95,9 @@ func readSkill(path string) (skill, error) {
 		return skill{}, fmt.Errorf("reading %s in %q: %w", skillFile, path, err)
 	}
 
-	name, description, body, err := parseFrontmatter(string(content))
+	fm, body, err := parseFrontmatter(string(content))
 	if err != nil {
 		return skill{}, fmt.Errorf("%w: %q", err, path)
-	}
-
-	if name == "" {
-		return skill{}, fmt.Errorf("%w: %q", ErrNameRequired, path)
-	}
-
-	if description == "" {
-		return skill{}, fmt.Errorf("%w: %q", ErrDescriptionRequired, path)
 	}
 
 	files, err := listFiles(root.FS())
@@ -119,10 +106,10 @@ func readSkill(path string) (skill, error) {
 	}
 
 	s := skill{
-		name:        name,
-		description: description,
+		name:        fm.Name,
+		description: fm.Description,
 		body:        body,
-		skillPath:   path,
+		dir:         path,
 		files:       files,
 	}
 
@@ -218,7 +205,7 @@ func (c *Collection) lookup(name string) (skill, error) {
 func listFiles(fsys fs.FS) ([]string, error) {
 	var files []string
 
-	err := fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, ".", func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

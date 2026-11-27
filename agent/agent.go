@@ -106,12 +106,9 @@ func (a *Agent) registerSkills() string {
 		return ""
 	}
 
-	catalog := a.skills.Catalog()
-	if catalog != "" {
-		a.skills.RegisterTools(a.toolBox)
-	}
+	a.skills.RegisterTools(a.toolBox)
 
-	return catalog
+	return a.skills.Catalog()
 }
 
 func restoredMessages(messages []llm.Message) []llm.Message {

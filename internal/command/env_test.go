@@ -1,7 +1,9 @@
 package command
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,6 +70,20 @@ func TestInheritedEnv(t *testing.T) {
 		result := InheritedEnv([]string{"DEFINITELY_NOT_SET_ANYWHERE"})
 		// then
 		assert.Equal(t, expected, result)
+	})
+
+	t.Run("returns an empty, non-nil environment when nothing is allowed", func(t *testing.T) {
+		// given
+		for _, entry := range os.Environ() {
+			name, value, _ := strings.Cut(entry, "=")
+			t.Setenv(name, value)
+			require.NoError(t, os.Unsetenv(name))
+		}
+		// when
+		result := InheritedEnv(nil)
+		// then
+		assert.NotNil(t, result)
+		assert.Empty(t, result)
 	})
 
 	t.Run("returns entries sorted so the environment is stable", func(t *testing.T) {
