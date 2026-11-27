@@ -18,9 +18,9 @@ const (
 func TestPendingRequestNewResettableTimeout(t *testing.T) {
 	t.Run("returns a context that is still live", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
+		p := newPendingRequest(testMargin)
 		// when
-		result := p.newResettableTimeout(t.Context(), "ait-1", testMargin)
+		result := p.newResettableTimeout(t.Context(), "ait-1")
 		// then
 		require.NotNil(t, result)
 		assert.NoError(t, result.Err())
@@ -28,9 +28,9 @@ func TestPendingRequestNewResettableTimeout(t *testing.T) {
 
 	t.Run("cancels with the timeout cause once the budget expires", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
+		p := newPendingRequest(testTimeout)
 		// when
-		ctx := p.newResettableTimeout(t.Context(), "ait-1", testTimeout)
+		ctx := p.newResettableTimeout(t.Context(), "ait-1")
 		// then
 		<-ctx.Done()
 		assert.ErrorIs(t, ctx.Err(), context.Canceled)
@@ -39,9 +39,9 @@ func TestPendingRequestNewResettableTimeout(t *testing.T) {
 
 	t.Run("cancels with the parent when the parent is cancelled", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
+		p := newPendingRequest(testMargin)
 		parent, cancel := context.WithCancel(t.Context())
-		ctx := p.newResettableTimeout(parent, "ait-1", testMargin)
+		ctx := p.newResettableTimeout(parent, "ait-1")
 		// when
 		cancel()
 		// then
@@ -51,12 +51,16 @@ func TestPendingRequestNewResettableTimeout(t *testing.T) {
 
 	t.Run("keeps each token on its own budget", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
+		p := newPendingRequest(testTimeout)
+		first := p.newResettableTimeout(t.Context(), "ait-1")
+		second := p.newResettableTimeout(t.Context(), "ait-2")
 		// when
-		first := p.newResettableTimeout(t.Context(), "ait-1", testTimeout)
-		second := p.newResettableTimeout(t.Context(), "ait-2", testMargin)
+		for first.Err() == nil {
+			p.reset("ait-2")
+			time.Sleep(testPollPeriod)
+		}
 		// then
-		<-first.Done()
+		assert.ErrorIs(t, context.Cause(first), ErrRequestTimeout)
 		assert.NoError(t, second.Err())
 	})
 }
@@ -64,8 +68,8 @@ func TestPendingRequestNewResettableTimeout(t *testing.T) {
 func TestPendingRequestReset(t *testing.T) {
 	t.Run("extends the budget of a call still in flight", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		ctx := p.newResettableTimeout(t.Context(), "ait-1", testTimeout)
+		p := newPendingRequest(testTimeout)
+		ctx := p.newResettableTimeout(t.Context(), "ait-1")
 		deadline := time.Now().Add(testTimeout)
 		// when
 		for time.Now().Before(deadline) {
@@ -78,8 +82,8 @@ func TestPendingRequestReset(t *testing.T) {
 
 	t.Run("ignores a token nobody is waiting on", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		ctx := p.newResettableTimeout(t.Context(), "ait-1", testMargin)
+		p := newPendingRequest(testMargin)
+		ctx := p.newResettableTimeout(t.Context(), "ait-1")
 		// when
 		p.reset("ait-99")
 		// then
@@ -88,8 +92,8 @@ func TestPendingRequestReset(t *testing.T) {
 
 	t.Run("ignores a token whose call already stopped", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		p.newResettableTimeout(t.Context(), "ait-1", testMargin)
+		p := newPendingRequest(testMargin)
+		p.newResettableTimeout(t.Context(), "ait-1")
 		p.stop("ait-1")
 		// when
 		p.reset("ait-1")
@@ -101,8 +105,8 @@ func TestPendingRequestReset(t *testing.T) {
 func TestPendingRequestStop(t *testing.T) {
 	t.Run("cancels the context without the timeout cause", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		ctx := p.newResettableTimeout(t.Context(), "ait-1", testMargin)
+		p := newPendingRequest(testMargin)
+		ctx := p.newResettableTimeout(t.Context(), "ait-1")
 		// when
 		p.stop("ait-1")
 		// then
@@ -114,9 +118,9 @@ func TestPendingRequestStop(t *testing.T) {
 
 	t.Run("forgets the token, so finished calls do not accumulate", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		p.newResettableTimeout(t.Context(), "ait-1", testMargin)
-		p.newResettableTimeout(t.Context(), "ait-2", testMargin)
+		p := newPendingRequest(testMargin)
+		p.newResettableTimeout(t.Context(), "ait-1")
+		p.newResettableTimeout(t.Context(), "ait-2")
 		// when
 		p.stop("ait-1")
 		p.stop("ait-2")
@@ -126,8 +130,8 @@ func TestPendingRequestStop(t *testing.T) {
 
 	t.Run("ignores a token nobody is waiting on", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		ctx := p.newResettableTimeout(t.Context(), "ait-1", testMargin)
+		p := newPendingRequest(testMargin)
+		ctx := p.newResettableTimeout(t.Context(), "ait-1")
 		// when
 		p.stop("ait-99")
 		// then
@@ -136,8 +140,8 @@ func TestPendingRequestStop(t *testing.T) {
 
 	t.Run("is safe to call more than once", func(t *testing.T) {
 		// given
-		p := newPendingRequest()
-		ctx := p.newResettableTimeout(t.Context(), "ait-1", testMargin)
+		p := newPendingRequest(testMargin)
+		ctx := p.newResettableTimeout(t.Context(), "ait-1")
 		p.stop("ait-1")
 		// when
 		p.stop("ait-1")

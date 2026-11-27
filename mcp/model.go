@@ -17,9 +17,3 @@ type Instruction struct {
 	// Text is the guidance, empty when there is none.
 	Text string
 }
-
-type toolSpec struct {
-	name        string
-	description string
-	schema      map[string]any
-}

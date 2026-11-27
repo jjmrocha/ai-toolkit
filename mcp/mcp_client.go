@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/jjmrocha/ai-toolkit/llm"
 	"github.com/jjmrocha/ai-toolkit/tools"
 	"github.com/jjmrocha/go-algo/token"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -27,7 +29,7 @@ const (
 type Client struct {
 	config ClientConfig
 
-	session  *sdkClient
+	session  *sdk.ClientSession
 	requests *pendingRequest
 
 	mu        sync.Mutex
@@ -56,36 +58,19 @@ type Client struct {
 // or its tools cannot be registered. On a registration error the server is
 // stopped before NewClient returns.
 func NewClient(ctx context.Context, cfg ClientConfig, tb *tools.ToolBox) (*Client, error) {
-	return newClient(ctx, cfg, tb, commandTransport)
-}
-
-func newClient(ctx context.Context, cfg ClientConfig, tb *tools.ToolBox, transport transportFactory) (*Client, error) {
-	if cfg.Name == "" {
-		return nil, ErrNameRequired
-	}
-
-	if cfg.Command == "" {
-		return nil, ErrCommandRequired
+	if err := cfg.validate(); err != nil {
+		return nil, err
 	}
 
 	c := &Client{
 		config:    cfg,
 		connected: true,
-		requests:  newPendingRequest(),
+		requests:  newPendingRequest(cfg.toolCallTimeout()),
 	}
 
-	cb := callBacks{
-		onProgress:    c.onProgress,
-		onToolsChange: c.onToolsChange,
-		onDisconnect:  c.onDisconnect,
-	}
-
-	s, err := newSDKClient(ctx, cfg, transport, cb)
-	if err != nil {
+	if err := c.connect(ctx); err != nil {
 		return nil, err
 	}
-
-	c.session = s
 
 	if tb == nil {
 		return c, nil
@@ -105,10 +90,6 @@ func (c *Client) Name() string {
 	return c.config.Name
 }
 
-func (c *Client) onDisconnect(_ error) {
-	c.disconnected()
-}
-
 func (c *Client) disconnected() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -117,7 +98,7 @@ func (c *Client) disconnected() {
 	c.connected = false
 }
 
-func (c *Client) onToolsChange() {
+func (c *Client) refreshTools(parent context.Context) {
 	c.mu.Lock()
 	tb := c.toolBox
 	c.mu.Unlock()
@@ -126,14 +107,10 @@ func (c *Client) onToolsChange() {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), listToolsTimeout)
+	ctx, cancel := context.WithTimeout(parent, listToolsTimeout)
 	defer cancel()
 
 	_ = c.registerTools(ctx, tb)
-}
-
-func (c *Client) onProgress(token string) {
-	c.requests.reset(token)
 }
 
 // Connected reports whether the server process is still running. It is false
@@ -150,7 +127,7 @@ func (c *Client) Connected() bool {
 // labeled with the client's name, or nil if it sent none. They are captured at
 // startup and do not change.
 func (c *Client) Instructions() *Instruction {
-	instructions := c.session.instructions()
+	instructions := c.instructions()
 	if instructions == "" {
 		return nil
 	}
@@ -165,17 +142,17 @@ func (c *Client) Instructions() *Instruction {
 // [tools.ToolBox]. Calls still waiting on the server are aborted. It is safe to
 // call more than once.
 func (c *Client) Close() {
-	c.session.close()
+	_ = c.session.Close()
 
 	c.disconnected()
 }
 
 func (c *Client) registerTools(ctx context.Context, tb *tools.ToolBox) error {
-	if !c.session.supportsTools() {
+	if !c.supportsTools() {
 		return nil
 	}
 
-	specs, err := c.session.listTools(ctx)
+	serverTools, err := c.listTools(ctx)
 	if err != nil {
 		return err
 	}
@@ -189,20 +166,18 @@ func (c *Client) registerTools(ctx context.Context, tb *tools.ToolBox) error {
 
 	c.removeTools()
 
-	registered := make([]string, 0, len(specs))
+	registered := make([]string, 0, len(serverTools))
 
-	for _, spec := range specs {
-		if c.excluded(spec.name) {
+	for _, tool := range serverTools {
+		serverName := tool.Name
+
+		if c.excluded(serverName) {
 			continue
 		}
 
-		tool := llm.Tool{
-			Name:        c.toolName(spec.name, registered),
-			Description: spec.description,
-			Schema:      spec.schema,
-		}
+		tool.Name = c.toolName(serverName, registered)
 
-		if err := c.addTool(tb, tool, c.makeHandler(spec.name)); err != nil {
+		if err := c.addTool(tb, tool, c.makeHandler(serverName)); err != nil {
 			for _, name := range registered {
 				tb.Remove(name)
 			}
@@ -234,8 +209,9 @@ func (c *Client) addTool(tb *tools.ToolBox, tool llm.Tool, handler tools.Handler
 // [ClientConfig.ToolCallTimeout], with nil args sent as an empty object. tool
 // is the server's own name for it, not the namespaced one, and it is called
 // even if [ClientConfig.ExcludedTools] lists it or [ClientConfig.IncludedTools]
-// leaves it out. It returns an error when the
-// call fails or the server reports one.
+// leaves it out. It returns an error when the call fails or the server reports
+// one, and an error matching [ErrRequestTimeout] when the server goes quiet for
+// longer than the timeout.
 func (c *Client) CallTool(ctx context.Context, tool string, args map[string]any) (string, error) {
 	return c.makeHandler(tool)(ctx, args)
 }
@@ -282,27 +258,19 @@ func hashToolName(original string) string {
 
 func (c *Client) makeHandler(name string) tools.Handler {
 	return func(parent context.Context, args map[string]any) (string, error) {
-		toolTimeout := defaultToolCallTimeout
-
-		if c.config.ToolCallTimeout > 0 {
-			toolTimeout = c.config.ToolCallTimeout
-		}
-
 		requestToken := token.New()
-		ctx := c.requests.newResettableTimeout(parent, requestToken, toolTimeout)
-		defer func() {
-			c.requests.stop(requestToken)
-		}()
+		ctx := c.requests.newResettableTimeout(parent, requestToken)
+		defer c.requests.stop(requestToken)
 
 		if args == nil {
 			args = map[string]any{}
 		}
 
-		result, err := c.session.execute(ctx, requestToken, name, args)
-		if err != nil {
-			return "", err
+		result, err := c.execute(ctx, requestToken, name, args)
+		if errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), ErrRequestTimeout) {
+			return "", fmt.Errorf("%w: %w", ErrRequestTimeout, err)
 		}
 
-		return result, nil
+		return result, err
 	}
 }

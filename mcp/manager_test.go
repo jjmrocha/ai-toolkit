@@ -28,8 +28,9 @@ func TestManagerRegister(t *testing.T) {
 		m := NewManager(tools.NewToolBox())
 		cfg := ClientConfig{Name: "playwright", Command: "npx"}
 		// when
-		m.Register(cfg)
+		err := m.Register(cfg)
 		// then
+		require.NoError(t, err)
 		expected := []Status{{Name: "playwright", Active: false}}
 		assert.Equal(t, expected, m.Status())
 	})
@@ -37,40 +38,86 @@ func TestManagerRegister(t *testing.T) {
 	t.Run("replaces the configuration of a name already registered", func(t *testing.T) {
 		// given
 		m := NewManager(tools.NewToolBox())
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx"}))
 		// when
-		m.Register(ClientConfig{Name: "playwright", Command: "bunx"})
+		err := m.Register(ClientConfig{Name: "playwright", Command: "bunx"})
 		// then
+		require.NoError(t, err)
 		expected := []Status{{Name: "playwright", Active: false}}
 		assert.Equal(t, expected, m.Status())
 	})
+
+	testCases := []struct {
+		name     string
+		config   ClientConfig
+		expected error
+	}{
+		{
+			name:     "refuses a config without a name",
+			config:   ClientConfig{Command: "npx"},
+			expected: ErrNameRequired,
+		},
+		{
+			name:     "refuses a config without a command",
+			config:   ClientConfig{Name: "playwright"},
+			expected: ErrCommandRequired,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			m := NewManager(tools.NewToolBox())
+			// when
+			err := m.Register(tc.config)
+			// then
+			assert.ErrorIs(t, err, tc.expected)
+			assert.Empty(t, m.Status())
+		})
+	}
 }
 
 func TestManagerStatus(t *testing.T) {
 	t.Run("reports every registered MCP", func(t *testing.T) {
 		// given
 		m := NewManager(tools.NewToolBox())
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
-		m.Register(ClientConfig{Name: "serena", Command: "uvx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx"}))
+		require.NoError(t, m.Register(ClientConfig{Name: "serena", Command: "uvx"}))
 		// when
 		result := m.Status()
 		// then
-		assert.Len(t, result, 2)
-		assert.Contains(t, result, Status{Name: "playwright", Active: false})
-		assert.Contains(t, result, Status{Name: "serena", Active: false})
+		expected := []Status{
+			{Name: "playwright", Active: false},
+			{Name: "serena", Active: false},
+		}
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("sorts the MCPs by name", func(t *testing.T) {
+		// given
+		m := NewManager(tools.NewToolBox())
+		require.NoError(t, m.Register(ClientConfig{Name: "zeta", Command: "npx"}))
+		require.NoError(t, m.Register(ClientConfig{Name: "alpha", Command: "npx"}))
+		// when
+		result := m.Status()
+		// then
+		expected := []Status{
+			{Name: "alpha", Active: false},
+			{Name: "zeta", Active: false},
+		}
+		assert.Equal(t, expected, result)
 	})
 }
 
 func TestManagerInstructions(t *testing.T) {
 	t.Run("returns the instructions of the running MCPs, sorted by name", func(t *testing.T) {
 		// given
-		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."}, "zeta")
-		other := startTestMCPServer(t, []string{"fetch"}, &sdk.ServerOptions{Instructions: "Use fetch to read a page."}, "alpha")
+		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."})
+		other := startTestMCPServer(t, []string{"fetch"}, &sdk.ServerOptions{Instructions: "Use fetch to read a page."})
 		ctx := t.Context()
 		m := NewManager(tools.NewToolBox())
-		m.transport = testTransport(t, server, other)
-		m.Register(ClientConfig{Name: "zeta", Command: "npx"})
-		m.Register(ClientConfig{Name: "alpha", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "zeta", Command: "npx", transport: testTransport(t, server)}))
+		require.NoError(t, m.Register(ClientConfig{Name: "alpha", Command: "npx", transport: testTransport(t, other)}))
 		t.Cleanup(m.Close)
 		require.NoError(t, m.Start(ctx, "zeta"))
 		require.NoError(t, m.Start(ctx, "alpha"))
@@ -86,13 +133,12 @@ func TestManagerInstructions(t *testing.T) {
 
 	t.Run("leaves out an MCP that sent no instructions", func(t *testing.T) {
 		// given
-		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."}, "playwright")
-		other := startTestMCPServer(t, []string{"fetch"}, nil, "quiet")
+		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."})
+		other := startTestMCPServer(t, []string{"fetch"}, nil)
 		ctx := t.Context()
 		m := NewManager(tools.NewToolBox())
-		m.transport = testTransport(t, server, other)
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
-		m.Register(ClientConfig{Name: "quiet", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}))
+		require.NoError(t, m.Register(ClientConfig{Name: "quiet", Command: "npx", transport: testTransport(t, other)}))
 		t.Cleanup(m.Close)
 		require.NoError(t, m.Start(ctx, "playwright"))
 		require.NoError(t, m.Start(ctx, "quiet"))
@@ -108,9 +154,8 @@ func TestManagerInstructions(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."})
 		ctx := t.Context()
 		m := NewManager(tools.NewToolBox())
-		m.transport = testTransport(t, server)
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
-		m.Register(ClientConfig{Name: "registered-only", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}))
+		require.NoError(t, m.Register(ClientConfig{Name: "registered-only", Command: "npx"}))
 		t.Cleanup(m.Close)
 		require.NoError(t, m.Start(ctx, "playwright"))
 		// when
@@ -120,14 +165,13 @@ func TestManagerInstructions(t *testing.T) {
 		assert.Equal(t, expected, result)
 	})
 
-	t.Run("reaps a dead client and leaves it out", func(t *testing.T) {
+	t.Run("leaves out an MCP whose process has died", func(t *testing.T) {
 		// given
-		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."}, "playwright")
+		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."})
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
 		m := NewManager(toolBox)
-		m.transport = testTransport(t, server)
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}))
 		t.Cleanup(m.Close)
 		require.NoError(t, m.Start(ctx, "playwright"))
 		require.NoError(t, server.session.Close())
@@ -147,8 +191,7 @@ func TestManagerInstructions(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
 		m := NewManager(tools.NewToolBox())
-		m.transport = testTransport(t, server)
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}))
 		t.Cleanup(m.Close)
 		require.NoError(t, m.Start(ctx, "playwright"))
 		// when
@@ -160,7 +203,7 @@ func TestManagerInstructions(t *testing.T) {
 	t.Run("nil when nothing is running", func(t *testing.T) {
 		// given
 		m := NewManager(tools.NewToolBox())
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx"}))
 		// when
 		result := m.Instructions()
 		// then
@@ -193,7 +236,7 @@ func TestManagerStop(t *testing.T) {
 	t.Run("accepts a registered MCP that is not running", func(t *testing.T) {
 		// given
 		m := NewManager(tools.NewToolBox())
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx"}))
 		// when
 		err := m.Stop("playwright")
 		// then
@@ -207,7 +250,7 @@ func TestManagerClose(t *testing.T) {
 	t.Run("keeps the registrations so they can be started again", func(t *testing.T) {
 		// given
 		m := NewManager(tools.NewToolBox())
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx"}))
 		// when
 		m.Close()
 		// then
@@ -220,8 +263,7 @@ func TestManagerClose(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
 		m := NewManager(tools.NewToolBox())
-		m.transport = testTransport(t, server)
-		m.Register(ClientConfig{Name: "playwright", Command: "npx"})
+		require.NoError(t, m.Register(ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}))
 		require.NoError(t, m.Start(ctx, "playwright"))
 		m.Close()
 		t.Cleanup(m.Close)

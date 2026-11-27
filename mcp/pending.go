@@ -7,74 +7,63 @@ import (
 )
 
 type resettableTimeout struct {
-	mu      sync.Mutex
-	cancel  context.CancelCauseFunc
-	timer   *time.Timer
-	timeout time.Duration
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
 }
 
 type pendingRequest struct {
 	mu       sync.Mutex
-	requests map[string]*resettableTimeout
+	timeout  time.Duration
+	requests map[string]resettableTimeout
 }
 
-func newPendingRequest() *pendingRequest {
+func newPendingRequest(timeout time.Duration) *pendingRequest {
 	return &pendingRequest{
-		requests: make(map[string]*resettableTimeout),
+		timeout:  timeout,
+		requests: make(map[string]resettableTimeout),
 	}
 }
 
-func (p *pendingRequest) newResettableTimeout(parent context.Context, token string, d time.Duration) context.Context {
+func (p *pendingRequest) newResettableTimeout(parent context.Context, token string) context.Context {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	ctx, cancel := context.WithCancelCause(parent)
 
-	r := resettableTimeout{
-		cancel:  cancel,
-		timeout: d,
-	}
-	p.requests[token] = &r
-
-	r.timer = time.AfterFunc(d, func() {
+	timer := time.AfterFunc(p.timeout, func() {
 		cancel(ErrRequestTimeout)
 	})
+
+	p.requests[token] = resettableTimeout{
+		cancel: cancel,
+		timer:  timer,
+	}
 
 	return ctx
 }
 
 func (p *pendingRequest) reset(token string) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	r, ok := p.requests[token]
-	p.mu.Unlock()
-
-	if !ok {
+	if !ok || !r.timer.Stop() {
 		return
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if !r.timer.Stop() {
-		return
-	}
-
-	r.timer.Reset(r.timeout)
+	r.timer.Reset(p.timeout)
 }
 
 func (p *pendingRequest) stop(token string) {
 	p.mu.Lock()
-	r, ok := p.requests[token]
-	delete(p.requests, token)
-	p.mu.Unlock()
+	defer p.mu.Unlock()
 
+	r, ok := p.requests[token]
 	if !ok {
 		return
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
+	delete(p.requests, token)
 	r.timer.Stop()
 	r.cancel(context.Canceled)
 }

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 
 	"github.com/jjmrocha/ai-toolkit/internal/command"
+	"github.com/jjmrocha/ai-toolkit/llm"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -19,19 +19,13 @@ const (
 	defaultResourceMIMEType = "application/octet-stream"
 )
 
-type sdkClient struct {
-	session   *sdk.ClientSession
-	callBacks callBacks
-	ready     atomic.Bool
-}
+func (cfg ClientConfig) newTransport() sdk.Transport {
+	if cfg.transport != nil {
+		return cfg.transport()
+	}
 
-type callBacks struct {
-	onDisconnect  func(error)
-	onToolsChange func()
-	onProgress    func(string)
+	return commandTransport(cfg)
 }
-
-type transportFactory func(ClientConfig) sdk.Transport
 
 func commandTransport(cfg ClientConfig) sdk.Transport {
 	cmd := exec.Command(cfg.Command, cfg.Args...) //nolint:gosec // command and args are operator-provided configuration
@@ -40,67 +34,49 @@ func commandTransport(cfg ClientConfig) sdk.Transport {
 	return &sdk.CommandTransport{Command: cmd}
 }
 
-func newSDKClient(ctx context.Context, cfg ClientConfig, transport transportFactory, cb callBacks) (*sdkClient, error) {
-	s := &sdkClient{
-		callBacks: cb,
-	}
-
+func (c *Client) connect(ctx context.Context) error {
 	impl := sdk.Implementation{
 		Name:    mcpClientName,
 		Version: mcpClientVersion,
 	}
 
 	options := sdk.ClientOptions{
-		ToolListChangedHandler:      s.listChanged,
-		ProgressNotificationHandler: s.progressNotification,
+		ToolListChangedHandler:      c.toolListChanged,
+		ProgressNotificationHandler: c.progressNotification,
 	}
 
 	client := sdk.NewClient(&impl, &options)
 
-	session, err := client.Connect(ctx, transport(cfg), nil)
+	session, err := client.Connect(ctx, c.config.newTransport(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("error starting mcp %s: %w", cfg.Name, err)
+		return fmt.Errorf("error starting mcp %s: %w", c.config.Name, err)
 	}
 
-	s.session = session
-	s.ready.Store(true)
+	c.session = session
 
-	go s.wait()
+	go c.wait()
 
-	return s, nil
+	return nil
 }
 
-func (s *sdkClient) close() {
-	s.ready.Store(false)
-	_ = s.session.Close()
+func (c *Client) toolListChanged(ctx context.Context, _ *sdk.ToolListChangedRequest) {
+	go c.refreshTools(context.WithoutCancel(ctx))
 }
 
-func (s *sdkClient) listChanged(_ context.Context, _ *sdk.ToolListChangedRequest) {
-	if s.callBacks.onToolsChange != nil && s.ready.Load() {
-		go s.callBacks.onToolsChange()
+func (c *Client) progressNotification(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
+	if token, ok := req.Params.ProgressToken.(string); ok {
+		c.requests.reset(token)
 	}
 }
 
-func (s *sdkClient) progressNotification(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
-	if s.callBacks.onProgress != nil && s.ready.Load() {
-		params := req.Params
+func (c *Client) wait() {
+	_ = c.session.Wait()
 
-		if token, ok := params.ProgressToken.(string); ok {
-			go s.callBacks.onProgress(token)
-		}
-	}
+	c.disconnected()
 }
 
-func (s *sdkClient) wait() {
-	err := s.session.Wait()
-
-	if s.callBacks.onDisconnect != nil {
-		s.callBacks.onDisconnect(err)
-	}
-}
-
-func (s *sdkClient) supportsTools() bool {
-	res := s.session.InitializeResult()
+func (c *Client) supportsTools() bool {
+	res := c.session.InitializeResult()
 	if res == nil || res.Capabilities == nil {
 		return true
 	}
@@ -108,8 +84,8 @@ func (s *sdkClient) supportsTools() bool {
 	return res.Capabilities.Tools != nil
 }
 
-func (s *sdkClient) instructions() string {
-	res := s.session.InitializeResult()
+func (c *Client) instructions() string {
+	res := c.session.InitializeResult()
 	if res == nil {
 		return ""
 	}
@@ -117,10 +93,10 @@ func (s *sdkClient) instructions() string {
 	return res.Instructions
 }
 
-func (s *sdkClient) listTools(ctx context.Context) ([]toolSpec, error) {
-	var tools []toolSpec
+func (c *Client) listTools(ctx context.Context) ([]llm.Tool, error) {
+	var tools []llm.Tool
 
-	for tool, err := range s.session.Tools(ctx, nil) {
+	for tool, err := range c.session.Tools(ctx, nil) {
 		if err != nil {
 			return nil, err
 		}
@@ -130,10 +106,10 @@ func (s *sdkClient) listTools(ctx context.Context) ([]toolSpec, error) {
 			return nil, fmt.Errorf("unexpected schema type %T", tool.InputSchema)
 		}
 
-		spec := toolSpec{
-			name:        tool.Name,
-			description: tool.Description,
-			schema:      schema,
+		spec := llm.Tool{
+			Name:        tool.Name,
+			Description: tool.Description,
+			Schema:      schema,
 		}
 
 		tools = append(tools, spec)
@@ -142,17 +118,14 @@ func (s *sdkClient) listTools(ctx context.Context) ([]toolSpec, error) {
 	return tools, nil
 }
 
-func (s *sdkClient) execute(ctx context.Context, token string, name string, args map[string]any) (string, error) {
+func (c *Client) execute(ctx context.Context, token string, name string, args map[string]any) (string, error) {
 	params := sdk.CallToolParams{
+		Meta:      sdk.Meta{"progressToken": token},
 		Name:      name,
 		Arguments: args,
 	}
 
-	if token != "" {
-		params.Meta = sdk.Meta{"progressToken": token}
-	}
-
-	res, err := s.session.CallTool(ctx, &params)
+	res, err := c.session.CallTool(ctx, &params)
 	if err != nil {
 		return "", fmt.Errorf("calling tool %s: %w", name, err)
 	}

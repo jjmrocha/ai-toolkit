@@ -14,20 +14,18 @@ import (
 // [Manager.Stop], and see which are running with [Manager.Status]. It is safe
 // for concurrent use.
 type Manager struct {
-	toolBox   *tools.ToolBox
-	transport transportFactory
-	configs   map[string]ClientConfig
-	clients   map[string]*Client
-	mu        sync.Mutex
+	toolBox *tools.ToolBox
+	configs map[string]ClientConfig
+	clients map[string]*Client
+	mu      sync.Mutex
 }
 
 // NewManager returns an empty [Manager] that registers each MCP's tools in tb.
 func NewManager(tb *tools.ToolBox) *Manager {
 	return &Manager{
-		toolBox:   tb,
-		transport: commandTransport,
-		configs:   make(map[string]ClientConfig),
-		clients:   make(map[string]*Client),
+		toolBox: tb,
+		configs: make(map[string]ClientConfig),
+		clients: make(map[string]*Client),
 	}
 }
 
@@ -45,56 +43,52 @@ func (m *Manager) Close() {
 }
 
 // Register stores cfg under cfg.Name, replacing any config with that name. It
-// does not start the server.
-func (m *Manager) Register(cfg ClientConfig) {
+// does not start the server. It returns [ErrNameRequired] or
+// [ErrCommandRequired] if cfg is incomplete, and then stores nothing.
+func (m *Manager) Register(cfg ClientConfig) error {
+	if err := cfg.validate(); err != nil {
+		return err
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	m.configs[cfg.Name] = cfg
+
+	return nil
 }
 
-// Status returns each registered MCP and whether it is running. A client whose
-// process has died is reported inactive and discarded, so the next
-// [Manager.Start] launches a new one.
+// Status returns each registered MCP, sorted by name, and whether it is
+// running.
 func (m *Manager) Status() []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	statuses := make([]Status, 0, len(m.configs))
 	for name := range m.configs {
-		active := false
-
-		if client, ok := m.clients[name]; ok {
-			active = client.Connected()
-
-			if !active {
-				client.Close()
-				delete(m.clients, name)
-			}
-		}
-
-		status := Status{Name: name, Active: active}
+		client, ok := m.clients[name]
+		status := Status{Name: name, Active: ok && client.Connected()}
 		statuses = append(statuses, status)
 	}
+
+	slices.SortFunc(statuses, func(a, b Status) int {
+		return strings.Compare(a.Name, b.Name)
+	})
 
 	return statuses
 }
 
 // Instructions returns the handshake instructions of the running MCPs, sorted
-// by name. MCPs that sent none, or are not running, are left out; a dead
-// client is discarded as in [Manager.Status]. It returns nil when there are
-// none.
+// by name. MCPs that sent none, or are not running, are left out. It returns
+// nil when there are none.
 func (m *Manager) Instructions() []Instruction {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	instructions := make([]Instruction, 0, len(m.clients))
 
-	for name, client := range m.clients {
+	for _, client := range m.clients {
 		if !client.Connected() {
-			client.Close()
-			delete(m.clients, name)
-
 			continue
 		}
 
@@ -137,7 +131,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		delete(m.clients, name)
 	}
 
-	client, err := newClient(ctx, cfg, m.toolBox, m.transport)
+	client, err := NewClient(ctx, cfg, m.toolBox)
 	if err != nil {
 		return err
 	}

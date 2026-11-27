@@ -51,7 +51,7 @@ func TestNewClient(t *testing.T) {
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
 		// when
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		// then
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
@@ -64,9 +64,9 @@ func TestNewClient(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search", "fetch"}, nil)
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
-		cfg := ClientConfig{Name: "playwright", Command: "npx", NoToolPrefix: true}
+		cfg := ClientConfig{Name: "playwright", Command: "npx", NoToolPrefix: true, transport: testTransport(t, server)}
 		// when
-		client, err := newClient(ctx, cfg, toolBox, testTransport(t, server))
+		client, err := NewClient(ctx, cfg, toolBox)
 		// then
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
@@ -80,9 +80,9 @@ func TestNewClient(t *testing.T) {
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
 		require.NoError(t, toolBox.Add(llm.Tool{Name: "search"}, testHandler))
-		cfg := ClientConfig{Name: "playwright", Command: "npx", NoToolPrefix: true}
+		cfg := ClientConfig{Name: "playwright", Command: "npx", NoToolPrefix: true, transport: testTransport(t, server)}
 		// when
-		result, err := newClient(ctx, cfg, toolBox, testTransport(t, server))
+		result, err := NewClient(ctx, cfg, toolBox)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrToolNameTaken)
@@ -90,14 +90,14 @@ func TestNewClient(t *testing.T) {
 		assert.Equal(t, expected, registeredToolNames(toolBox))
 	})
 
-	t.Run("keeps today's behavior for a name already taken when the prefix is on", func(t *testing.T) {
+	t.Run("does not fail when a prefixed name is already taken", func(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
 		require.NoError(t, toolBox.Add(llm.Tool{Name: "playwright__search"}, testHandler))
 		// when
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		// then
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
@@ -107,7 +107,7 @@ func TestNewClient(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, nil, testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, nil)
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		// when
@@ -124,7 +124,7 @@ func TestNewClient(t *testing.T) {
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
 		// when
-		result, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		result, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		// then
 		assert.Nil(t, result)
 		assert.Error(t, err)
@@ -149,7 +149,7 @@ func TestNewClient(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search", "fetch"}, nil)
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		expected := []string{"playwright__fetch", "playwright__search"}
@@ -167,8 +167,8 @@ func TestNewClient(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search", "fetch"}, nil)
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
-		config := ClientConfig{Name: "playwright", Command: "npx", IncludedTools: []string{"search", "crawl"}}
-		client, err := newClient(ctx, config, toolBox, testTransport(t, server))
+		config := ClientConfig{Name: "playwright", Command: "npx", IncludedTools: []string{"search", "crawl"}, transport: testTransport(t, server)}
+		client, err := NewClient(ctx, config, toolBox)
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		require.Equal(t, []string{"playwright__search"}, registeredToolNames(toolBox))
@@ -304,9 +304,10 @@ func registerServerTools(t *testing.T, cfg ClientConfig, toolNames ...string) []
 	t.Helper()
 
 	server := startTestMCPServer(t, toolNames, nil)
+	cfg.transport = testTransport(t, server)
 	toolBox := tools.NewToolBox()
 
-	client, err := newClient(t.Context(), cfg, toolBox, testTransport(t, server))
+	client, err := NewClient(t.Context(), cfg, toolBox)
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 
@@ -318,7 +319,7 @@ func TestClientInstructions(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, &sdk.ServerOptions{Instructions: "Use search to query the web."})
 		ctx := t.Context()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, tools.NewToolBox(), testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, tools.NewToolBox())
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		// when
@@ -332,7 +333,7 @@ func TestClientInstructions(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, tools.NewToolBox(), testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, tools.NewToolBox())
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		// when
@@ -347,7 +348,7 @@ func TestClientName(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, tools.NewToolBox(), testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, tools.NewToolBox())
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		// when
@@ -362,7 +363,7 @@ func TestClientCallTool(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, tools.NewToolBox(), testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, tools.NewToolBox())
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		// when
@@ -376,13 +377,46 @@ func TestClientCallTool(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, tools.NewToolBox(), testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, tools.NewToolBox())
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		// when
 		_, err = client.CallTool(ctx, "fetch", nil)
 		// then
 		assert.Error(t, err)
+	})
+
+	t.Run("fails with the timeout error when the server goes quiet", func(t *testing.T) {
+		// given
+		server := startTestMCPServer(t, nil, nil)
+		server.server.AddTool(testTool("slow"), blockingToolHandler)
+		ctx := t.Context()
+		cfg := ClientConfig{Name: "playwright", Command: "npx", ToolCallTimeout: testTimeout, transport: testTransport(t, server)}
+		client, err := NewClient(ctx, cfg, tools.NewToolBox())
+		require.NoError(t, err)
+		t.Cleanup(client.Close)
+		// when
+		_, err = client.CallTool(ctx, "slow", nil)
+		// then
+		assert.ErrorIs(t, err, ErrRequestTimeout)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("fails without the timeout error when the caller cancels", func(t *testing.T) {
+		// given
+		server := startTestMCPServer(t, nil, nil)
+		server.server.AddTool(testTool("slow"), blockingToolHandler)
+		cfg := ClientConfig{Name: "playwright", Command: "npx", ToolCallTimeout: testMargin, transport: testTransport(t, server)}
+		client, err := NewClient(t.Context(), cfg, tools.NewToolBox())
+		require.NoError(t, err)
+		t.Cleanup(client.Close)
+		ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+		defer cancel()
+		// when
+		_, err = client.CallTool(ctx, "slow", nil)
+		// then
+		assert.Error(t, err)
+		assert.NotErrorIs(t, err, ErrRequestTimeout)
 	})
 }
 
@@ -392,7 +426,7 @@ func TestClientConnected(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		ctx := t.Context()
 		toolBox := tools.NewToolBox()
-		client, err := newClient(ctx, ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		client, err := NewClient(ctx, ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		require.Equal(t, []string{"playwright__search"}, registeredToolNames(toolBox))
@@ -408,12 +442,12 @@ func TestClientConnected(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		toolBox := tools.NewToolBox()
-		client, err := newClient(t.Context(), ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		client, err := NewClient(t.Context(), ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		require.NoError(t, err)
 		t.Cleanup(client.Close)
 		client.disconnected()
 		// when
-		client.onToolsChange()
+		client.refreshTools(t.Context())
 		// then
 		assert.Empty(t, toolBox.Tools())
 	})
@@ -425,7 +459,7 @@ func TestClientClose(t *testing.T) {
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		toolBox := tools.NewToolBox()
 		require.NoError(t, toolBox.Add(llm.Tool{Name: "other"}, testHandler))
-		client, err := newClient(t.Context(), ClientConfig{Name: "playwright", Command: "npx"}, toolBox, testTransport(t, server))
+		client, err := NewClient(t.Context(), ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}, toolBox)
 		require.NoError(t, err)
 		// when
 		client.Close()
@@ -438,11 +472,11 @@ func TestClientClose(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search"}, nil)
 		toolBox := tools.NewToolBox()
-		cfg := ClientConfig{Name: "playwright", Command: "npx"}
-		oldClient, err := newClient(t.Context(), cfg, toolBox, testTransport(t, server))
+		cfg := ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}
+		oldClient, err := NewClient(t.Context(), cfg, toolBox)
 		require.NoError(t, err)
 		oldClient.Close()
-		newerClient, err := newClient(t.Context(), cfg, toolBox, testTransport(t, server))
+		newerClient, err := NewClient(t.Context(), cfg, toolBox)
 		require.NoError(t, err)
 		t.Cleanup(newerClient.Close)
 		// when
@@ -455,6 +489,12 @@ func TestClientClose(t *testing.T) {
 
 func testHandler(context.Context, map[string]any) (string, error) {
 	return "", nil
+}
+
+func blockingToolHandler(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	<-ctx.Done()
+
+	return nil, ctx.Err()
 }
 
 func failToolsList(next sdk.MethodHandler) sdk.MethodHandler {

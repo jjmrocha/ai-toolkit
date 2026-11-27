@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"slices"
 	"testing"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -245,10 +244,9 @@ func TestErrorText(t *testing.T) {
 type testMCPServer struct {
 	server  *sdk.Server
 	session *sdk.ServerSession
-	names   []string
 }
 
-func startTestMCPServer(t *testing.T, toolNames []string, options *sdk.ServerOptions, clientNames ...string) *testMCPServer {
+func startTestMCPServer(t *testing.T, toolNames []string, options *sdk.ServerOptions) *testMCPServer {
 	t.Helper()
 
 	impl := sdk.Implementation{Name: "test-server", Version: "1.0.0"}
@@ -258,26 +256,19 @@ func startTestMCPServer(t *testing.T, toolNames []string, options *sdk.ServerOpt
 		server.AddTool(testTool(name), testToolHandler)
 	}
 
-	return &testMCPServer{server: server, names: clientNames}
+	return &testMCPServer{server: server}
 }
 
-func testTransport(t *testing.T, servers ...*testMCPServer) transportFactory {
+func testTransport(t *testing.T, server *testMCPServer) func() sdk.Transport {
 	t.Helper()
 
-	return func(cfg ClientConfig) sdk.Transport {
+	return func() sdk.Transport {
 		clientSide, serverSide := sdk.NewInMemoryTransports()
 
-		target := servers[len(servers)-1]
-		for _, started := range servers {
-			if slices.Contains(started.names, cfg.Name) {
-				target = started
-			}
-		}
-
-		session, err := target.server.Connect(context.Background(), serverSide, nil)
+		session, err := server.server.Connect(context.Background(), serverSide, nil)
 		require.NoError(t, err)
 
-		target.session = session
+		server.session = session
 
 		return clientSide
 	}

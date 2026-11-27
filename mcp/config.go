@@ -1,6 +1,10 @@
 package mcp
 
-import "time"
+import (
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
 
 // ClientConfig describes the MCP server a [Client] launches. Command and Args
 // run through os/exec with no shell, so they are trusted input: take them from
@@ -42,6 +46,29 @@ type ClientConfig struct {
 	// timeout: each progress notification from the server restarts it, so a tool
 	// that keeps reporting progress keeps running, and one that goes quiet fails
 	// that call. It runs inside the caller's context and leaves the caller's
-	// deadline alone. Zero or less means sixty seconds.
+	// deadline alone. A call that times out fails with an error matching
+	// [ErrRequestTimeout]. Zero or less means sixty seconds.
 	ToolCallTimeout time.Duration
+
+	transport func() sdk.Transport
+}
+
+func (cfg ClientConfig) validate() error {
+	if cfg.Name == "" {
+		return ErrNameRequired
+	}
+
+	if cfg.Command == "" {
+		return ErrCommandRequired
+	}
+
+	return nil
+}
+
+func (cfg ClientConfig) toolCallTimeout() time.Duration {
+	if cfg.ToolCallTimeout > 0 {
+		return cfg.ToolCallTimeout
+	}
+
+	return defaultToolCallTimeout
 }
