@@ -4,6 +4,11 @@ const (
 	keyType        = "type"
 	keyDescription = "description"
 	keyItems       = "items"
+	typeString     = "string"
+	typeInteger    = "integer"
+	typeNumber     = "number"
+	typeBoolean    = "boolean"
+	typeObject     = "object"
 	typeArray      = "array"
 )
 
@@ -25,190 +30,74 @@ type ObjectBuilder struct {
 
 // NewObjectBuilder returns an empty [ObjectBuilder].
 func NewObjectBuilder() *ObjectBuilder {
-	return &ObjectBuilder{
-		fields: make([]field, 0),
-	}
+	return &ObjectBuilder{}
 }
 
 // String adds a string field named name. desc documents the field for the
 // model; required marks it as a required property.
-func (sb *ObjectBuilder) String(name string, desc string, required bool) *ObjectBuilder {
-	f := field{
-		name: name,
-		spec: map[string]any{
-			keyType:        "string",
-			keyDescription: desc,
-		},
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) String(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, scalar(typeString, desc))
 }
 
 // Integer adds an integer field named name (JSON Schema type "integer").
-func (sb *ObjectBuilder) Integer(name string, desc string, required bool) *ObjectBuilder {
-	f := field{
-		name: name,
-		spec: map[string]any{
-			keyType:        "integer",
-			keyDescription: desc,
-		},
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) Integer(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, scalar(typeInteger, desc))
 }
 
 // Number adds a floating-point field named name (JSON Schema type "number").
-func (sb *ObjectBuilder) Number(name string, desc string, required bool) *ObjectBuilder {
-	f := field{
-		name: name,
-		spec: map[string]any{
-			keyType:        "number",
-			keyDescription: desc,
-		},
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) Number(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, scalar(typeNumber, desc))
 }
 
 // Boolean adds a boolean field named name.
-func (sb *ObjectBuilder) Boolean(name string, desc string, required bool) *ObjectBuilder {
-	f := field{
-		name: name,
-		spec: map[string]any{
-			keyType:        "boolean",
-			keyDescription: desc,
-		},
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) Boolean(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, scalar(typeBoolean, desc))
 }
 
 // Object adds an object field named name whose properties, required ones
 // included, come from spec.
-func (sb *ObjectBuilder) Object(name string, desc string, required bool, spec *ObjectBuilder) *ObjectBuilder {
+func (b *ObjectBuilder) Object(name string, desc string, required bool, spec *ObjectBuilder) *ObjectBuilder {
 	s := spec.Build()
 	s[keyDescription] = desc
 
-	f := field{
-		name:     name,
-		spec:     s,
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+	return b.add(name, required, s)
 }
 
 // ArrayOfStrings adds a field named name that is an array of strings.
-func (sb *ObjectBuilder) ArrayOfStrings(name string, desc string, required bool) *ObjectBuilder {
-	s := map[string]any{
-		keyType:        typeArray,
-		keyDescription: desc,
-		keyItems: map[string]any{
-			keyType: "string",
-		},
-	}
-	f := field{
-		name:     name,
-		spec:     s,
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) ArrayOfStrings(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeString}))
 }
 
 // ArrayOfIntegers adds a field named name that is an array of integers.
-func (sb *ObjectBuilder) ArrayOfIntegers(name string, desc string, required bool) *ObjectBuilder {
-	s := map[string]any{
-		keyType:        typeArray,
-		keyDescription: desc,
-		keyItems: map[string]any{
-			keyType: "integer",
-		},
-	}
-	f := field{
-		name:     name,
-		spec:     s,
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) ArrayOfIntegers(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeInteger}))
 }
 
 // ArrayOfNumbers adds a field named name that is an array of numbers.
-func (sb *ObjectBuilder) ArrayOfNumbers(name string, desc string, required bool) *ObjectBuilder {
-	s := map[string]any{
-		keyType:        typeArray,
-		keyDescription: desc,
-		keyItems: map[string]any{
-			keyType: "number",
-		},
-	}
-	f := field{
-		name:     name,
-		spec:     s,
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) ArrayOfNumbers(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeNumber}))
 }
 
 // ArrayOfBooleans adds a field named name that is an array of booleans.
-func (sb *ObjectBuilder) ArrayOfBooleans(name string, desc string, required bool) *ObjectBuilder {
-	s := map[string]any{
-		keyType:        typeArray,
-		keyDescription: desc,
-		keyItems: map[string]any{
-			keyType: "boolean",
-		},
-	}
-	f := field{
-		name:     name,
-		spec:     s,
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) ArrayOfBooleans(name string, desc string, required bool) *ObjectBuilder {
+	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeBoolean}))
 }
 
 // ArrayOfObjects adds a field named name that is an array of objects described
 // by spec.
-func (sb *ObjectBuilder) ArrayOfObjects(name string, desc string, required bool, spec *ObjectBuilder) *ObjectBuilder {
-	s := map[string]any{
-		keyType:        typeArray,
-		keyDescription: desc,
-		keyItems:       spec.Build(),
-	}
-	f := field{
-		name:     name,
-		spec:     s,
-		required: required,
-	}
-	sb.fields = append(sb.fields, f)
-
-	return sb
+func (b *ObjectBuilder) ArrayOfObjects(name string, desc string, required bool, spec *ObjectBuilder) *ObjectBuilder {
+	return b.add(name, required, arrayOf(desc, spec.Build()))
 }
 
 // Build returns the schema as {"type":"object","properties":{...},
 // "required":[...]}, for llm.Tool.Schema. "required" is left out when no field
 // is required. Each call returns a new map.
-func (sb *ObjectBuilder) Build() map[string]any {
+func (b *ObjectBuilder) Build() map[string]any {
 	fields := make(map[string]any)
-	required := make([]string, 0)
 
-	for _, f := range sb.fields {
+	var required []string
+
+	for _, f := range b.fields {
 		fields[f.name] = f.spec
 
 		if f.required {
@@ -217,7 +106,7 @@ func (sb *ObjectBuilder) Build() map[string]any {
 	}
 
 	schema := map[string]any{
-		keyType:      "object",
+		keyType:      typeObject,
 		"properties": fields,
 	}
 
@@ -226,4 +115,30 @@ func (sb *ObjectBuilder) Build() map[string]any {
 	}
 
 	return schema
+}
+
+func (b *ObjectBuilder) add(name string, required bool, spec map[string]any) *ObjectBuilder {
+	f := field{
+		name:     name,
+		spec:     spec,
+		required: required,
+	}
+	b.fields = append(b.fields, f)
+
+	return b
+}
+
+func scalar(typeName string, desc string) map[string]any {
+	return map[string]any{
+		keyType:        typeName,
+		keyDescription: desc,
+	}
+}
+
+func arrayOf(desc string, items map[string]any) map[string]any {
+	return map[string]any{
+		keyType:        typeArray,
+		keyDescription: desc,
+		keyItems:       items,
+	}
 }

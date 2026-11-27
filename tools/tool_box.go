@@ -21,11 +21,6 @@ const MaxToolNameLength = 64
 // typed accessors.
 type Handler func(context.Context, map[string]any) (string, error)
 
-type toolFn struct {
-	tool    llm.Tool
-	handler Handler
-}
-
 // Interceptor decides whether a tool call may run. [ToolBox.Execute] calls it
 // after finding the tool and before the [Handler] runs, with the same context
 // and the call the model made. Returning an error blocks the call. It must not
@@ -41,14 +36,19 @@ type Interceptor func(context.Context, llm.ToolCall) error
 // changes its tools at runtime.
 type ToolBox struct {
 	mu          sync.RWMutex
-	tools       map[string]toolFn
+	tools       map[string]entry
 	interceptor Interceptor
+}
+
+type entry struct {
+	tool    llm.Tool
+	handler Handler
 }
 
 // NewToolBox returns an empty [ToolBox].
 func NewToolBox() *ToolBox {
 	return &ToolBox{
-		tools: make(map[string]toolFn),
+		tools: make(map[string]entry),
 	}
 }
 
@@ -101,7 +101,7 @@ func (tb *ToolBox) Add(tool llm.Tool, handler Handler) error {
 		return fmt.Errorf("%w: %q", ErrNilHandler, tool.Name)
 	}
 
-	t := toolFn{
+	e := entry{
 		tool:    tool,
 		handler: handler,
 	}
@@ -109,7 +109,7 @@ func (tb *ToolBox) Add(tool llm.Tool, handler Handler) error {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
 
-	tb.tools[tool.Name] = t
+	tb.tools[tool.Name] = e
 
 	return nil
 }
@@ -161,7 +161,7 @@ func (tb *ToolBox) SetInterceptor(i Interceptor) {
 // message carries both ToolCallID and ToolName, so it works with every provider.
 func (tb *ToolBox) Execute(ctx context.Context, call llm.ToolCall) (*llm.ToolMessage, error) {
 	tb.mu.RLock()
-	fn, ok := tb.tools[call.Name]
+	e, ok := tb.tools[call.Name]
 	interceptor := tb.interceptor
 	tb.mu.RUnlock()
 
@@ -175,9 +175,7 @@ func (tb *ToolBox) Execute(ctx context.Context, call llm.ToolCall) (*llm.ToolMes
 		}
 	}
 
-	handler := fn.handler
-
-	result, err := handler(ctx, call.Arguments)
+	result, err := e.handler(ctx, call.Arguments)
 	if err != nil {
 		return nil, fmt.Errorf("error executing tool %s: %w", call.Name, err)
 	}
@@ -196,10 +194,10 @@ func (tb *ToolBox) Tool(name string) (llm.Tool, bool) {
 	tb.mu.RLock()
 	defer tb.mu.RUnlock()
 
-	fn, ok := tb.tools[name]
+	e, ok := tb.tools[name]
 	if !ok {
 		return llm.Tool{}, false
 	}
 
-	return fn.tool, true
+	return e.tool, true
 }
