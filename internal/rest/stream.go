@@ -2,9 +2,9 @@ package rest
 
 import (
 	"bufio"
-	"errors"
 	"io"
 	"iter"
+	"math"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,6 +25,7 @@ func WithIdleTimeout(body io.ReadCloser, timeout time.Duration) io.ReadCloser {
 		r.expired.Store(true)
 		_ = body.Close()
 	})
+	r.timer.Stop()
 
 	return r
 }
@@ -37,12 +38,13 @@ type idleReader struct {
 }
 
 func (r *idleReader) Read(p []byte) (int, error) {
+	r.timer.Reset(r.timeout)
 	n, err := r.body.Read(p)
+	r.timer.Stop()
+
 	if r.expired.Load() {
 		return n, ErrIdleTimeout
 	}
-
-	r.timer.Reset(r.timeout)
 
 	return n, err
 }
@@ -59,31 +61,34 @@ func (r *idleReader) Close() error {
 // iteration.
 func Events(body io.Reader) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
-		reader := bufio.NewReader(body)
+		scanner := bufio.NewScanner(body)
+		scanner.Buffer(nil, math.MaxInt)
+
 		var data []string
 
-		for {
-			line, err := reader.ReadString('\n')
-			if err != nil && !errors.Is(err, io.EOF) {
-				yield("", err)
-				return
-			}
-
-			line = strings.TrimRight(line, "\r\n")
+		for scanner.Scan() {
+			line := scanner.Text()
 			if value, ok := strings.CutPrefix(line, "data:"); ok {
 				data = append(data, strings.TrimPrefix(value, " "))
+				continue
 			}
 
-			if (line == "" || err != nil) && len(data) > 0 {
+			if line == "" && len(data) > 0 {
 				if !yield(strings.Join(data, "\n"), nil) {
 					return
 				}
+
 				data = nil
 			}
+		}
 
-			if err != nil {
-				return
-			}
+		if err := scanner.Err(); err != nil {
+			yield("", err)
+			return
+		}
+
+		if len(data) > 0 {
+			yield(strings.Join(data, "\n"), nil)
 		}
 	}
 }

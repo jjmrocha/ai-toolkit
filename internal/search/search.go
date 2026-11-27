@@ -110,11 +110,11 @@ func walkMatches(ctx context.Context, root *os.Root, cfg Config, limit int) ([]M
 	var matches []Match
 
 	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil && path == "." {
-			return walkErr
-		}
-
 		if walkErr != nil {
+			if path == "." {
+				return walkErr
+			}
+
 			return nil
 		}
 
@@ -122,20 +122,28 @@ func walkMatches(ctx context.Context, root *os.Root, cfg Config, limit int) ([]M
 			return ctxErr
 		}
 
-		if entry.IsDir() && path != "." && !cfg.Recursive {
-			return fs.SkipDir
-		}
-
 		if entry.IsDir() {
+			if path != "." && !cfg.Recursive {
+				return fs.SkipDir
+			}
+
 			return nil
 		}
 
-		searchable, globErr := isSearchable(entry, cfg.Glob)
-		if globErr != nil || !searchable {
+		matched, globErr := matchesGlob(cfg.Glob, entry.Name())
+		if globErr != nil {
 			return globErr
 		}
 
-		budget := limit - len(matches)
+		if !matched || !entry.Type().IsRegular() {
+			return nil
+		}
+
+		budget := 0
+		if limit > 0 {
+			budget = limit - len(matches)
+		}
+
 		found := searchFile(root, path, cfg.Pattern, cfg.MaxTextBytes, budget)
 		matches = append(matches, found...)
 
@@ -147,28 +155,6 @@ func walkMatches(ctx context.Context, root *os.Root, cfg Config, limit int) ([]M
 	})
 
 	return matches, err
-}
-
-func isSearchable(entry fs.DirEntry, glob string) (bool, error) {
-	matched, err := matchesGlob(glob, entry.Name())
-	if err != nil {
-		return false, err
-	}
-
-	return matched && entry.Type().IsRegular(), nil
-}
-
-func elide(text string, maxText int) (string, bool) {
-	if maxText == 0 || len(text) <= maxText {
-		return text, false
-	}
-
-	cut := maxText
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
-	}
-
-	return text[:cut], true
 }
 
 func matchesGlob(glob string, name string) (bool, error) {
@@ -230,4 +216,17 @@ func searchFile(root *os.Root, name string, pattern *regexp.Regexp, maxText int,
 	}
 
 	return matches
+}
+
+func elide(text string, maxText int) (string, bool) {
+	if maxText == 0 || len(text) <= maxText {
+		return text, false
+	}
+
+	cut := maxText
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+
+	return text[:cut], true
 }

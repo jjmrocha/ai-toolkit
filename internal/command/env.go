@@ -28,8 +28,6 @@ var defaultEnvNames = []string{
 	"no_proxy",
 }
 
-var defaultEnvPrefixes = []string{"LC_"}
-
 // InheritedEnv builds a child's environment from the caller's, copying only
 // what a child needs: the variables that locate the user and the tools, those
 // that keep TLS, proxies and locale working, every LC_ variable, and the
@@ -41,7 +39,8 @@ var defaultEnvPrefixes = []string{"LC_"}
 // never nil, so a caller with none of these variables set passes no environment
 // rather than its whole one.
 func InheritedEnv(extra []string) []string {
-	allowed := sets.New(append(slices.Clone(defaultEnvNames), extra...)...)
+	allowed := sets.New(defaultEnvNames...)
+	allowed.Add(extra...)
 
 	env := make([]string, 0)
 
@@ -51,7 +50,7 @@ func InheritedEnv(extra []string) []string {
 			continue
 		}
 
-		if allowed.Contains(name) || hasAllowedPrefix(name) {
+		if allowed.Contains(name) || strings.HasPrefix(name, "LC_") {
 			env = append(env, entry)
 		}
 	}
@@ -59,10 +58,4 @@ func InheritedEnv(extra []string) []string {
 	slices.Sort(env)
 
 	return env
-}
-
-func hasAllowedPrefix(name string) bool {
-	return slices.ContainsFunc(defaultEnvPrefixes, func(prefix string) bool {
-		return strings.HasPrefix(name, prefix)
-	})
 }

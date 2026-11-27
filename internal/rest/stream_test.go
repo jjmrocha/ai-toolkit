@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestWithIdleTimeout(t *testing.T) {
@@ -63,6 +64,21 @@ func TestWithIdleTimeout(t *testing.T) {
 		// then
 		assert.ErrorIs(t, err, ErrIdleTimeout)
 		assert.Equal(t, "partial", string(result))
+	})
+
+	t.Run("does not count the time the caller spends between reads", func(t *testing.T) {
+		// given
+		body := WithIdleTimeout(io.NopCloser(strings.NewReader("hello world")), 20*time.Millisecond)
+		defer func() { _ = body.Close() }()
+		_, err := body.Read(make([]byte, 6))
+		require.NoError(t, err)
+		time.Sleep(60 * time.Millisecond)
+		// when
+		result, err := io.ReadAll(body)
+		// then
+		assert.NoError(t, err)
+		expected := "world"
+		assert.Equal(t, expected, string(result))
 	})
 }
 
