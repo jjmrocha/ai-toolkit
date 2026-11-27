@@ -27,10 +27,10 @@ type Model interface {
 // methods.
 type Agent struct {
 	config    Config
-	llm       Model
+	model     Model
 	toolBox   *tools.ToolBox
 	skills    *skills.Collection
-	fb        Feedback
+	feedback  Feedback
 	messages  []llm.Message
 	sessionID string
 }
@@ -49,20 +49,15 @@ func New(cfg Config, model Model) (*Agent, error) {
 		return nil, ErrInvalidThreshold
 	}
 
-	feedback := NopFeedback{}
+	if cfg.CompactionThresholdPercent == 0 {
+		cfg.CompactionThresholdPercent = defaultCompactionThresholdPercent
+	}
 
 	return &Agent{
-		config: cfg,
-		llm:    model,
-		fb:     feedback,
+		config:   cfg,
+		model:    model,
+		feedback: NopFeedback{},
 	}, nil
-}
-
-// LLM returns the [llm.LLM] passed to [New], or nil when New got another
-// [Model]. A model or effort change made on it applies from the next turn.
-func (a *Agent) LLM() *llm.LLM {
-	model, _ := a.llm.(*llm.LLM)
-	return model
 }
 
 // StartSession starts a new conversation, discarding any previous one, and must
@@ -72,65 +67,29 @@ func (a *Agent) LLM() *llm.LLM {
 // in that ToolBox and append their catalog to the system message, until
 // [Agent.Close] or the next session. SessionConfig.Messages, if set, resumes a
 // saved conversation after the system message. The session gets a new id, or
-// SessionConfig.ID if set; see [Agent.SessionID]. It fires
-// [Feedback.SessionResumed] when it restores at least one message, and
-// [Feedback.SessionStarted] otherwise.
+// SessionConfig.ID if set; see [Agent.SessionID].
 func (a *Agent) StartSession(cfg SessionConfig) {
 	a.unregisterSkills()
 
-	toolBox := cfg.ToolBox
-	if toolBox == nil {
-		toolBox = tools.NewToolBox()
+	a.toolBox = cfg.ToolBox
+	if a.toolBox == nil {
+		a.toolBox = tools.NewToolBox()
 	}
 
-	a.toolBox = toolBox
 	a.skills = cfg.Skills
 	prompt := cfg.Prompt
 
-	if a.skills != nil {
-		if catalog := a.skills.Catalog(); catalog != "" {
-			a.skills.RegisterTools(a.toolBox)
-			prompt += "\n\n" + catalog
-		}
+	if catalog := a.registerSkills(); catalog != "" {
+		prompt += "\n\n" + catalog
 	}
 
-	a.messages = []llm.Message{
-		llm.SystemMessage{
-			Content: prompt,
-		},
-	}
-
-	messages := slices.Values(cfg.Messages)
-	filteredMsg := fn.FilterSeq(messages, func(m llm.Message) bool {
-		return m.Role() != llm.SystemRole
-	})
-	convertedMsg := fn.MapSeq(filteredMsg, func(m llm.Message) llm.Message {
-		switch v := m.(type) {
-		case *llm.UserMessage:
-			return *v
-		case *llm.AssistantMessage:
-			return *v
-		case *llm.ToolMessage:
-			return *v
-		}
-
-		return m
-	})
-
-	before := len(a.messages)
-	a.messages = slices.AppendSeq(a.messages, convertedMsg)
+	system := llm.SystemMessage{Content: prompt}
+	a.messages = append([]llm.Message{system}, restoredMessages(cfg.Messages)...)
 
 	a.sessionID = cfg.ID
 	if a.sessionID == "" {
 		a.sessionID = token.New()
 	}
-
-	if len(a.messages) > before {
-		a.fb.SessionResumed(a.sessionID)
-		return
-	}
-
-	a.fb.SessionStarted()
 }
 
 func (a *Agent) unregisterSkills() {
@@ -142,6 +101,40 @@ func (a *Agent) unregisterSkills() {
 	a.skills = nil
 }
 
+func (a *Agent) registerSkills() string {
+	if a.skills == nil {
+		return ""
+	}
+
+	catalog := a.skills.Catalog()
+	if catalog != "" {
+		a.skills.RegisterTools(a.toolBox)
+	}
+
+	return catalog
+}
+
+func restoredMessages(messages []llm.Message) []llm.Message {
+	nonSystem := fn.FilterSeq(slices.Values(messages), func(m llm.Message) bool {
+		return m.Role() != llm.SystemRole
+	})
+
+	return slices.Collect(fn.MapSeq(nonSystem, messageValue))
+}
+
+func messageValue(m llm.Message) llm.Message {
+	switch v := m.(type) {
+	case *llm.UserMessage:
+		return *v
+	case *llm.AssistantMessage:
+		return *v
+	case *llm.ToolMessage:
+		return *v
+	}
+
+	return m
+}
+
 // ResetSession drops every turn after the system message and gives the session
 // a new id. It returns [ErrNoSession] if no session has been started.
 func (a *Agent) ResetSession() error {
@@ -151,7 +144,6 @@ func (a *Agent) ResetSession() error {
 
 	a.messages = a.messages[:1]
 	a.sessionID = token.New()
-	a.fb.SessionReset()
 	return nil
 }
 
@@ -163,7 +155,6 @@ func (a *Agent) Close() {
 	a.toolBox = nil
 	a.messages = nil
 	a.sessionID = ""
-	a.fb.SessionClosed()
 }
 
 // Messages returns a copy of the conversation as the model sees it: the system
@@ -188,7 +179,7 @@ func (a *Agent) SetFeedback(fb Feedback) {
 	if fb == nil {
 		return
 	}
-	a.fb = fb
+	a.feedback = fb
 }
 
 // Process runs one round: it appends userInput, if not empty, and calls the
@@ -208,10 +199,10 @@ func (a *Agent) SetFeedback(fb Feedback) {
 // until then, and calling it fails with [tools.ErrToolNotFound], which the
 // model sees as tool error text.
 //
-// At the start, Process reads the model's context window from
-// [Model.ModelInfo] once and uses it for the whole round. Once a completed
-// turn goes past Config.CompactionThresholdPercent of that window, the older
-// turns are summarized before the next round.
+// Before it appends userInput, Process calls [Agent.CompactContext] when the
+// previous round's final reply went past Config.CompactionThresholdPercent of
+// the context window that [Model.ModelInfo] reports. A failed compaction does
+// not stop the round.
 //
 // Process returns [ErrNoSession] if no session has been started,
 // [ErrMaxIterations] if it reaches Config.MaxIterations, or the model's error.
@@ -220,13 +211,14 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		return nil, ErrNoSession
 	}
 
+	a.compactIfNeeded(ctx)
+
 	if userInput != "" {
 		message := llm.UserMessage{Content: a.intercept(ctx, userInput)}
 		a.messages = append(a.messages, message)
 	}
 
 	toolList := a.toolBox.Tools()
-	contextSize := a.llm.ModelInfo().ContextSize
 
 	var metadata Metadata
 
@@ -236,7 +228,7 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		}
 
 		start := time.Now()
-		response, err := a.llm.Chat(ctx, a.messages, toolList)
+		response, err := a.model.Chat(ctx, a.messages, toolList)
 		metadata.LLMDuration += time.Since(start)
 
 		if err != nil {
@@ -246,7 +238,6 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		a.messages = append(a.messages, *response)
 
 		if len(response.ToolCalls) == 0 {
-			a.compactIfNeeded(ctx, contextSize, response.Stats.TotalTokens)
 			return finalResponse(response, metadata), nil
 		}
 
@@ -259,6 +250,17 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 
 		metadata.Iterations++
 	}
+}
+
+func (a *Agent) compactIfNeeded(ctx context.Context) {
+	lastReply, ok := a.messages[len(a.messages)-1].(llm.AssistantMessage)
+	threshold := a.model.ModelInfo().ContextSize * a.config.CompactionThresholdPercent / 100
+
+	if !ok || threshold == 0 || lastReply.Stats.TotalTokens <= threshold {
+		return
+	}
+
+	_ = a.CompactContext(ctx)
 }
 
 func (a *Agent) intercept(ctx context.Context, userInput string) string {
@@ -278,10 +280,7 @@ func (a *Agent) reachedMaxIterations(iteration int) bool {
 }
 
 func finalResponse(reply *llm.AssistantMessage, metadata Metadata) *Response {
-	metadata.PromptTokens = reply.Stats.PromptTokens
-	metadata.CacheReadTokens = reply.Stats.CacheReadTokens
-	metadata.OutputTokens = reply.Stats.OutputTokens
-	metadata.TotalTokens = reply.Stats.TotalTokens
+	metadata.Stats = reply.Stats
 	metadata.StopReason = reply.StopReason
 
 	return &Response{Content: reply.Content, Metadata: metadata}
@@ -289,10 +288,10 @@ func finalResponse(reply *llm.AssistantMessage, metadata Metadata) *Response {
 
 func (a *Agent) reportInterimReply(reply *llm.AssistantMessage) {
 	if reply.Content != "" {
-		a.fb.InterimTextReceived(reply.Content)
+		a.feedback.InterimTextReceived(reply.Content)
 	}
 
-	a.fb.TokensUsed(reply.Stats.TotalTokens, reply.Stats.CacheReadTokens)
+	a.feedback.TokensUsed(reply.Stats.TotalTokens, reply.Stats.CacheReadTokens)
 }
 
 func (a *Agent) runToolCalls(ctx context.Context, calls []llm.ToolCall) ([]llm.Message, time.Duration) {
@@ -301,13 +300,13 @@ func (a *Agent) runToolCalls(ctx context.Context, calls []llm.ToolCall) ([]llm.M
 	var total time.Duration
 
 	for _, call := range calls {
-		a.fb.ToolCalled(call.Name, call.Arguments)
+		a.feedback.ToolCalled(call.Name, call.Arguments)
 
 		start := time.Now()
 		result, err := a.toolBox.Execute(ctx, call)
 		elapsed := time.Since(start)
 
-		a.fb.ToolReturned(call.Name, toolResult(result), err, elapsed)
+		a.feedback.ToolReturned(call.Name, toolResult(result), err, elapsed)
 
 		message := toolMessage(call, result, err)
 		messages = append(messages, message)
@@ -317,9 +316,6 @@ func (a *Agent) runToolCalls(ctx context.Context, calls []llm.ToolCall) ([]llm.M
 	return messages, total
 }
 
-// toolResult is the content of a successful call's message, and empty for a
-// call that failed, so [Feedback.ToolReturned] never reports both a result and
-// an error.
 func toolResult(msg *llm.ToolMessage) string {
 	if msg == nil {
 		return ""
@@ -336,40 +332,31 @@ func toolMessage(call llm.ToolCall, result *llm.ToolMessage, err error) llm.Tool
 	return *result
 }
 
-func (a *Agent) compactIfNeeded(ctx context.Context, contextSize, lastTotalTokens int) {
-	threshold := compactionThreshold(contextSize, a.config.CompactionThresholdPercent)
-	if threshold != 0 && lastTotalTokens > threshold {
-		a.CompactContext(ctx)
-	}
-}
-
 // CompactContext summarizes the conversation, keeping the system message and
-// the last two turns as they are. [Agent.Process] calls it once a completed turn
-// goes past Config.CompactionThresholdPercent of the context window; call it
-// yourself to cut token cost sooner. It does nothing if there is nothing to
-// summarize or the model fails to summarize.
-func (a *Agent) CompactContext(ctx context.Context) {
-	keepFrom := indexOfTheBeginningOfTurnToKeep(a.messages)
+// the last two turns as they are. [Agent.Process] calls it when the previous
+// round went past Config.CompactionThresholdPercent of the context window; call
+// it yourself to cut token cost sooner. It returns nil, and changes nothing,
+// when there is nothing to summarize. When the summarizing model call fails, it
+// leaves the conversation as it was and returns the model's error.
+func (a *Agent) CompactContext(ctx context.Context) error {
+	keepFrom := recentTurnsStart(a.messages)
 	if keepFrom <= 1 {
-		return
+		return nil
 	}
 
-	older := a.messages[1:keepFrom]
-
-	reply, err := a.llm.Chat(ctx, []llm.Message{
+	request := []llm.Message{
 		llm.SystemMessage{Content: summarySystemPrompt},
-		llm.UserMessage{Content: renderConversation(older)},
-	}, nil)
-	if err != nil {
-		a.fb.ContextCompactionFailed()
-		return
+		llm.UserMessage{Content: renderConversation(a.messages[1:keepFrom])},
 	}
 
-	compacted := make([]llm.Message, 0, 2+len(a.messages)-keepFrom)
-	compacted = append(compacted, a.messages[0])
-	compacted = append(compacted, llm.UserMessage{Content: summaryPrefix + reply.Content})
-	compacted = append(compacted, a.messages[keepFrom:]...)
+	reply, err := a.model.Chat(ctx, request, nil)
+	if err != nil {
+		a.feedback.ContextCompactionFailed(err)
+		return err
+	}
 
-	a.messages = compacted
-	a.fb.ContextCompacted()
+	summary := llm.UserMessage{Content: summaryPrefix + reply.Content}
+	a.messages = slices.Concat([]llm.Message{a.messages[0], summary}, a.messages[keepFrom:])
+	a.feedback.ContextCompacted()
+	return nil
 }

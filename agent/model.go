@@ -1,21 +1,17 @@
 package agent
 
-import "time"
+import (
+	"time"
 
-// Metadata describes how one [Agent.Process] call was served. The token counts
-// are the final reply's, not the whole round's.
+	"github.com/jjmrocha/ai-toolkit/llm"
+)
+
+// Metadata describes how one [Agent.Process] call was served.
 type Metadata struct {
+	// Stats is the final reply's token usage, not the whole round's.
+	llm.Stats
 	// Iterations is the number of model/tool rounds before the final reply.
 	Iterations int
-	// PromptTokens is the final reply's input tokens.
-	PromptTokens int
-	// CacheReadTokens is the part of PromptTokens read from the prompt cache. It
-	// is zero for providers without prompt caching.
-	CacheReadTokens int
-	// OutputTokens is the final reply's generated tokens.
-	OutputTokens int
-	// TotalTokens is the tokens billed for the final reply.
-	TotalTokens int
 	// ToolCalls is the number of tools run in the round.
 	ToolCalls int
 	// StopReason is the provider's own reason the final reply stopped, such as

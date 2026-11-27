@@ -14,45 +14,14 @@ func turn(user, assistant string) []llm.Message {
 	}
 }
 
-func TestCompactionThreshold(t *testing.T) {
-	t.Run("applies the given percentage of the context window", func(t *testing.T) {
-		// when
-		result := compactionThreshold(8000, 90)
-		// then
-		assert.Equal(t, 7200, result)
-	})
-
-	t.Run("uses the default percentage when pct is zero", func(t *testing.T) {
-		// when
-		result := compactionThreshold(8000, 0)
-		// then
-		assert.Equal(t, 6800, result)
-	})
-
-	t.Run("returns the full window at one hundred percent", func(t *testing.T) {
-		// when
-		result := compactionThreshold(8000, 100)
-		// then
-		assert.Equal(t, 8000, result)
-	})
-
-	t.Run("returns zero for a zero context window", func(t *testing.T) {
-		// when
-		result := compactionThreshold(0, 90)
-		// then
-		assert.Equal(t, 0, result)
-	})
-}
-
-func TestIndexOfTheBeginningOfTurnToKeep(t *testing.T) {
-
+func TestRecentTurnsStart(t *testing.T) {
 	t.Run("keeps the last two turns, returning the earlier kept turn's user index", func(t *testing.T) {
 		// given
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		msgs = append(msgs, turn("u1", "a1")...)
 		msgs = append(msgs, turn("u2", "a2")...)
 		// when
-		result := indexOfTheBeginningOfTurnToKeep(msgs)
+		result := recentTurnsStart(msgs)
 		// then
 		assert.Equal(t, 1, result)
 		assert.IsType(t, llm.UserMessage{}, msgs[result])
@@ -70,7 +39,7 @@ func TestIndexOfTheBeginningOfTurnToKeep(t *testing.T) {
 			llm.AssistantMessage{Content: "a2"},
 		}
 		// when
-		result := indexOfTheBeginningOfTurnToKeep(msgs)
+		result := recentTurnsStart(msgs)
 		// then
 		assert.Equal(t, 1, result)
 	})
@@ -80,7 +49,7 @@ func TestIndexOfTheBeginningOfTurnToKeep(t *testing.T) {
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		msgs = append(msgs, turn("u1", "a1")...)
 		// when
-		result := indexOfTheBeginningOfTurnToKeep(msgs)
+		result := recentTurnsStart(msgs)
 		// then
 		assert.Equal(t, 1, result)
 	})
@@ -89,14 +58,14 @@ func TestIndexOfTheBeginningOfTurnToKeep(t *testing.T) {
 		// given
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		// when
-		result := indexOfTheBeginningOfTurnToKeep(msgs)
+		result := recentTurnsStart(msgs)
 		// then
 		assert.Equal(t, 0, result)
 	})
 
 	t.Run("returns negative one for an empty conversation", func(t *testing.T) {
 		// when
-		result := indexOfTheBeginningOfTurnToKeep(nil)
+		result := recentTurnsStart(nil)
 		// then
 		assert.Equal(t, -1, result)
 	})
@@ -106,7 +75,6 @@ func TestRenderConversation(t *testing.T) {
 	t.Run("renders each role and keeps tool calls and results visible", func(t *testing.T) {
 		// given
 		msgs := []llm.Message{
-			llm.SystemMessage{Content: "be terse"},
 			llm.UserMessage{Content: "weather?"},
 			llm.AssistantMessage{
 				Content:   "looking it up",
@@ -117,7 +85,6 @@ func TestRenderConversation(t *testing.T) {
 		// when
 		result := renderConversation(msgs)
 		// then
-		assert.Contains(t, result, "System: be terse")
 		assert.Contains(t, result, "User: weather?")
 		assert.Contains(t, result, "Assistant: looking it up")
 		assert.Contains(t, result, "Assistant called tool get_weather")

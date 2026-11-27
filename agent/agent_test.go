@@ -45,7 +45,10 @@ func (f *fakeLLM) ModelInfo() *llm.ModelInfo {
 }
 
 func agentWithLLM(m Model, fb Feedback, cfg Config) *Agent {
-	return &Agent{config: cfg, llm: m, fb: fb}
+	agt, _ := New(cfg, m)
+	agt.SetFeedback(fb)
+
+	return agt
 }
 
 func skillCollection(t *testing.T) *skills.Collection {
@@ -87,14 +90,14 @@ type toolReturn struct {
 }
 
 type recordingFeedback struct {
-	events     []string
-	tools      []string
-	toolArgs   []map[string]any
-	returns    []toolReturn
-	stats      []int
-	cached     []int
-	interim    []string
-	resumedIDs []string
+	events        []string
+	tools         []string
+	toolArgs      []map[string]any
+	returns       []toolReturn
+	stats         []int
+	cached        []int
+	interim       []string
+	compactionErr error
 }
 
 func (f *recordingFeedback) ToolCalled(toolName string, args map[string]any) {
@@ -117,15 +120,9 @@ func (f *recordingFeedback) TokensUsed(totalTokens, cacheReadTokens int) {
 	f.events = append(f.events, "TokensUsed")
 }
 func (f *recordingFeedback) ContextCompacted() { f.events = append(f.events, "ContextCompacted") }
-func (f *recordingFeedback) ContextCompactionFailed() {
+func (f *recordingFeedback) ContextCompactionFailed(err error) {
+	f.compactionErr = err
 	f.events = append(f.events, "ContextCompactionFailed")
-}
-func (f *recordingFeedback) SessionReset()   { f.events = append(f.events, "SessionReset") }
-func (f *recordingFeedback) SessionStarted() { f.events = append(f.events, "SessionStarted") }
-func (f *recordingFeedback) SessionClosed()  { f.events = append(f.events, "SessionClosed") }
-func (f *recordingFeedback) SessionResumed(sessionID string) {
-	f.resumedIDs = append(f.resumedIDs, sessionID)
-	f.events = append(f.events, "SessionResumed")
 }
 
 func mustNewTestAgent(t testing.TB, cfg Config, fb Feedback) *Agent {
@@ -166,6 +163,14 @@ func TestNew(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidThreshold)
 	})
 
+	t.Run("uses 85 percent when the threshold percent is zero", func(t *testing.T) {
+		// when
+		result, err := New(Config{}, &fakeLLM{})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, 85, result.config.CompactionThresholdPercent)
+	})
+
 	t.Run("succeeds for percents within range", func(t *testing.T) {
 		for _, pct := range []int{0, 50, 100} {
 			// when
@@ -194,44 +199,6 @@ func TestNew(t *testing.T) {
 }
 
 func TestStartSession(t *testing.T) {
-	t.Run("fires the SessionStarted event", func(t *testing.T) {
-		// given
-		fb := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, fb)
-		// when
-		agt.StartSession(SessionConfig{Prompt: "be terse"})
-		// then
-		assert.Equal(t, []string{"SessionStarted"}, fb.events)
-	})
-
-	t.Run("fires the SessionResumed event with the session id when it restores turns", func(t *testing.T) {
-		// given
-		fb := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, fb)
-		restored := []llm.Message{
-			llm.UserMessage{Content: "hi"},
-			llm.AssistantMessage{Content: "hello"},
-		}
-		// when
-		agt.StartSession(SessionConfig{Prompt: "sys", Messages: restored, ID: "saved"})
-		// then
-		assert.Equal(t, []string{"SessionResumed"}, fb.events)
-		assert.Equal(t, []string{"saved"}, fb.resumedIDs)
-	})
-
-	t.Run("fires the SessionStarted event when the restored messages are all system messages", func(t *testing.T) {
-		// given
-		fb := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, fb)
-		restored := []llm.Message{
-			llm.SystemMessage{Content: "old prompt"},
-		}
-		// when
-		agt.StartSession(SessionConfig{Prompt: "sys", Messages: restored})
-		// then
-		assert.Equal(t, []string{"SessionStarted"}, fb.events)
-	})
-
 	t.Run("offers the session's tools to the model", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{
@@ -426,16 +393,14 @@ func TestResetSession(t *testing.T) {
 		assert.Empty(t, fb.events)
 	})
 
-	t.Run("succeeds and fires SessionReset after a session has started", func(t *testing.T) {
+	t.Run("succeeds after a session has started", func(t *testing.T) {
 		// given
-		fb := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, fb)
+		agt := mustNewTestAgent(t, Config{}, &recordingFeedback{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		err := agt.ResetSession()
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, []string{"SessionStarted", "SessionReset"}, fb.events)
 	})
 
 	t.Run("discards the restored messages", func(t *testing.T) {
@@ -475,17 +440,6 @@ func TestClose(t *testing.T) {
 		agt.Close()
 		// then
 		assert.Empty(t, toolNames(tb))
-	})
-
-	t.Run("fires the SessionClosed event", func(t *testing.T) {
-		// given
-		fb := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, fb)
-		agt.StartSession(SessionConfig{Prompt: "sys"})
-		// when
-		agt.Close()
-		// then
-		assert.Equal(t, []string{"SessionStarted", "SessionClosed"}, fb.events)
 	})
 }
 
@@ -664,27 +618,15 @@ func TestSessionID(t *testing.T) {
 	})
 }
 
-func TestLLM(t *testing.T) {
-	t.Run("returns the llm.LLM passed to New", func(t *testing.T) {
-		// given
-		expected := &llm.LLM{}
-		agt, err := New(Config{}, expected)
-		require.NoError(t, err)
-		// when
-		result := agt.LLM()
-		// then
-		assert.Same(t, expected, result)
-	})
+func failingCompactionAgent(fb Feedback) *Agent {
+	agt := agentWithLLM(&fakeLLM{chatErr: errors.New("boom")}, fb, Config{})
+	agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+		llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+		llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
+		llm.UserMessage{Content: "u3"}, llm.AssistantMessage{Content: "a3"},
+	}})
 
-	t.Run("returns nil for another model", func(t *testing.T) {
-		// given
-		agt, err := New(Config{}, &fakeLLM{})
-		require.NoError(t, err)
-		// when
-		result := agt.LLM()
-		// then
-		assert.Nil(t, result)
-	})
+	return agt
 }
 
 func TestSetFeedback(t *testing.T) {
@@ -692,24 +634,26 @@ func TestSetFeedback(t *testing.T) {
 		// given
 		old := &recordingFeedback{}
 		replacement := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, old)
+		agt := failingCompactionAgent(old)
 		// when
 		agt.SetFeedback(replacement)
-		agt.StartSession(SessionConfig{Prompt: "sys"})
+		err := agt.CompactContext(t.Context())
 		// then
+		require.Error(t, err)
 		assert.Empty(t, old.events)
-		assert.Equal(t, []string{"SessionStarted"}, replacement.events)
+		assert.Equal(t, []string{"ContextCompactionFailed"}, replacement.events)
 	})
 
 	t.Run("keeps the existing sink when fb is nil", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
-		agt := mustNewTestAgent(t, Config{}, fb)
+		agt := failingCompactionAgent(fb)
 		// when
 		agt.SetFeedback(nil)
-		agt.StartSession(SessionConfig{Prompt: "sys"})
+		err := agt.CompactContext(t.Context())
 		// then
-		assert.Equal(t, []string{"SessionStarted"}, fb.events)
+		require.Error(t, err)
+		assert.Equal(t, []string{"ContextCompactionFailed"}, fb.events)
 	})
 }
 
@@ -855,7 +799,7 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, []int{15, 30}, fb.stats)
-		assert.Equal(t, []string{"SessionStarted", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed", "ToolCalled", "ToolReturned"}, fb.events)
+		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed", "ToolCalled", "ToolReturned"}, fb.events)
 	})
 
 	t.Run("passes each intermediate response's cache-read tokens to TokensUsed", func(t *testing.T) {
@@ -900,7 +844,7 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Let me check"}, fb.interim)
-		assert.Equal(t, []string{"SessionStarted", "InterimTextReceived", "TokensUsed", "ToolCalled", "ToolReturned"}, fb.events)
+		assert.Equal(t, []string{"InterimTextReceived", "TokensUsed", "ToolCalled", "ToolReturned"}, fb.events)
 	})
 
 	t.Run("does not fire InterimTextReceived when tool calls come without text", func(t *testing.T) {
@@ -1017,7 +961,7 @@ func TestProcess(t *testing.T) {
 		_, err := agt.Process(t.Context(), "hi")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, []string{"SessionStarted", "TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned"}, fb.events)
+		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned"}, fb.events)
 	})
 
 	t.Run("returns ErrMaxIterations when the iteration cap is reached", func(t *testing.T) {
@@ -1052,7 +996,33 @@ func TestProcess(t *testing.T) {
 		assert.ErrorContains(t, err, "boom")
 	})
 
-	t.Run("compacts after a tool round when the threshold is crossed", func(t *testing.T) {
+	t.Run("returns the reply that crosses the threshold without compacting", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{
+				{Content: "a1", Stats: llm.Stats{TotalTokens: 100}},
+				{Content: "a2", Stats: llm.Stats{TotalTokens: 100}},
+				{Content: "a3", Stats: llm.Stats{TotalTokens: 950}},
+			},
+			info: &llm.ModelInfo{ContextSize: 1000},
+		}
+		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 90})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		_, err := agt.Process(t.Context(), "u1")
+		require.NoError(t, err)
+		_, err = agt.Process(t.Context(), "u2")
+		require.NoError(t, err)
+		// when
+		result, err := agt.Process(t.Context(), "u3")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "a3", result.Content)
+		assert.NotContains(t, fb.events, "ContextCompacted")
+		assert.Equal(t, 3, fake.chatCalls)
+	})
+
+	t.Run("compacts at the start of the round after a tool round crosses the threshold", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{
@@ -1060,8 +1030,9 @@ func TestProcess(t *testing.T) {
 				{Content: "a1", Stats: llm.Stats{TotalTokens: 100}},
 				{Content: "a2", Stats: llm.Stats{TotalTokens: 100}},
 				{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "echo"}}, Stats: llm.Stats{TotalTokens: 400}},
-				{Content: "done", Stats: llm.Stats{TotalTokens: 950}},
+				{Content: "a3", Stats: llm.Stats{TotalTokens: 950}},
 				{Content: "SUMMARY"},
+				{Content: "done"},
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
@@ -1073,14 +1044,16 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, err)
 		_, err = agt.Process(t.Context(), "u2")
 		require.NoError(t, err)
+		_, err = agt.Process(t.Context(), "u3")
+		require.NoError(t, err)
 		// when
-		result, err := agt.Process(t.Context(), "u3")
+		result, err := agt.Process(t.Context(), "u4")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "done", result.Content)
 		assert.Equal(t, []string{"echo"}, fb.tools)
 		assert.Contains(t, fb.events, "ContextCompacted")
-		assert.Equal(t, 5, fake.chatCalls)
+		assert.Equal(t, 6, fake.chatCalls)
 	})
 
 	t.Run("summarizes without repeating the system prompt", func(t *testing.T) {
@@ -1092,6 +1065,7 @@ func TestProcess(t *testing.T) {
 				{Content: "a2", Stats: llm.Stats{TotalTokens: 100}},
 				{Content: "a3", Stats: llm.Stats{TotalTokens: 950}},
 				{Content: "SUMMARY"},
+				{Content: "a4"},
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
@@ -1101,12 +1075,14 @@ func TestProcess(t *testing.T) {
 		_, err1 := agt.Process(t.Context(), "u1")
 		_, err2 := agt.Process(t.Context(), "u2")
 		_, err3 := agt.Process(t.Context(), "u3")
+		_, err4 := agt.Process(t.Context(), "u4")
 		// then
 		require.NoError(t, err1)
 		require.NoError(t, err2)
 		require.NoError(t, err3)
+		require.NoError(t, err4)
 		require.Contains(t, fb.events, "ContextCompacted")
-		require.Len(t, fake.calls, 4)
+		require.Len(t, fake.calls, 5)
 		summaryCall := fake.calls[3]
 		require.Len(t, summaryCall, 2)
 		assert.Equal(t, llm.SystemMessage{Content: summarySystemPrompt}, summaryCall[0])
@@ -1152,6 +1128,7 @@ func TestProcess(t *testing.T) {
 				{Content: "a2", Stats: llm.Stats{TotalTokens: 100}},
 				{Content: "a3", Stats: llm.Stats{TotalTokens: 950}},
 				{Content: "SUMMARY"},
+				{Content: "a4"},
 			},
 			info: &llm.ModelInfo{ContextSize: 100000},
 		}
@@ -1159,11 +1136,13 @@ func TestProcess(t *testing.T) {
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		_, err1 := agt.Process(t.Context(), "u1")
 		_, err2 := agt.Process(t.Context(), "u2")
+		_, err3 := agt.Process(t.Context(), "u3")
 		require.NoError(t, err1)
 		require.NoError(t, err2)
+		require.NoError(t, err3)
 		fake.info = &llm.ModelInfo{ContextSize: 1000}
 		// when
-		_, err := agt.Process(t.Context(), "u3")
+		_, err := agt.Process(t.Context(), "u4")
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, fb.events, "ContextCompacted")
@@ -1172,19 +1151,27 @@ func TestProcess(t *testing.T) {
 	t.Run("skips compaction when the context size is unknown", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{
-			replies: []*llm.AssistantMessage{{Content: "hi", Stats: llm.Stats{TotalTokens: 9999}}},
-			info:    &llm.ModelInfo{ContextSize: 0},
+			replies: []*llm.AssistantMessage{
+				{Content: "a3", Stats: llm.Stats{TotalTokens: 9999}},
+				{Content: "a4"},
+			},
+			info: &llm.ModelInfo{ContextSize: 0},
 		}
 		fb := &recordingFeedback{}
 		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 1})
-		agt.StartSession(SessionConfig{Prompt: "sys"})
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
+		}})
+		_, err := agt.Process(t.Context(), "u3")
+		require.NoError(t, err)
 		// when
-		result, err := agt.Process(t.Context(), "hi")
+		result, err := agt.Process(t.Context(), "u4")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, "hi", result.Content)
+		assert.Equal(t, "a4", result.Content)
 		assert.NotContains(t, fb.events, "ContextCompacted")
-		assert.Equal(t, 1, fake.chatCalls)
+		assert.Equal(t, 2, fake.chatCalls)
 	})
 
 	t.Run("sends the interceptor's text to the model as the user message", func(t *testing.T) {
@@ -1356,9 +1343,10 @@ func TestCompactContext(t *testing.T) {
 		require.NoError(t, err1)
 		require.NoError(t, err2)
 		// when
-		agt.CompactContext(t.Context())
+		err := agt.CompactContext(t.Context())
 		_, err3 := agt.Process(t.Context(), "u3")
 		// then
+		require.NoError(t, err)
 		require.NoError(t, err3)
 		result := systemContent(t, fake.calls[len(fake.calls)-1])
 		assert.Contains(t, result, "<name>git-release</name>")
@@ -1384,8 +1372,9 @@ func TestCompactContext(t *testing.T) {
 		require.NoError(t, err2)
 		require.NoError(t, err3)
 		// when
-		agt.CompactContext(t.Context())
+		err := agt.CompactContext(t.Context())
 		// then
+		require.NoError(t, err)
 		summaryRequest, ok := fake.calls[len(fake.calls)-1][1].(llm.UserMessage)
 		require.True(t, ok)
 		assert.Contains(t, summaryRequest.Content, "User: u1")
@@ -1403,8 +1392,9 @@ func TestCompactContext(t *testing.T) {
 		}})
 		before := agt.Messages()
 		// when
-		agt.CompactContext(t.Context())
+		err := agt.CompactContext(t.Context())
 		// then
+		require.NoError(t, err)
 		assert.Equal(t, before, agt.Messages())
 		assert.Zero(t, fake.chatCalls)
 		assert.NotContains(t, fb.events, "ContextCompacted")
@@ -1422,10 +1412,11 @@ func TestCompactContext(t *testing.T) {
 		}})
 		before := agt.Messages()
 		// when
-		agt.CompactContext(t.Context())
+		err := agt.CompactContext(t.Context())
 		// then
+		assert.ErrorContains(t, err, "summary boom")
 		assert.Equal(t, before, agt.Messages())
 		assert.NotContains(t, fb.events, "ContextCompacted")
-		assert.Contains(t, fb.events, "ContextCompactionFailed")
+		assert.ErrorContains(t, fb.compactionErr, "summary boom")
 	})
 }

@@ -28,30 +28,19 @@ type Feedback interface {
 	// ContextCompacted fires when the conversation is compacted (see
 	// Config.CompactionThresholdPercent).
 	ContextCompacted()
-	// ContextCompactionFailed fires when the summarizing model call fails. The
-	// conversation is left as it was, and compaction is tried again after the next
-	// completed turn.
-	ContextCompactionFailed()
+	// ContextCompactionFailed fires when the summarizing model call fails, with
+	// that call's error. The conversation is left as it was, and compaction is
+	// tried again after the next completed turn.
+	ContextCompactionFailed(err error)
 	// TokensUsed fires after each response that asks for tools, so token usage can
 	// be tracked before the final answer. The final answer's usage is in
 	// [Response.Metadata]. cacheReadTokens is the part of that response's prompt
 	// read from the prompt cache.
 	TokensUsed(totalTokens, cacheReadTokens int)
-	// SessionReset fires when [Agent.ResetSession] clears a session.
-	SessionReset()
-	// SessionStarted fires when [Agent.StartSession] begins a new conversation.
-	SessionStarted()
-	// SessionResumed fires instead of [Feedback.SessionStarted] when
-	// [Agent.StartSession] restores at least one message from
-	// SessionConfig.Messages. sessionID is the session's id; see
-	// [Agent.SessionID].
-	SessionResumed(sessionID string)
-	// SessionClosed fires when [Agent.Close] ends a session.
-	SessionClosed()
 }
 
 type writerFeedback struct {
-	stdout io.Writer
+	out io.Writer
 }
 
 // NewStdoutFeedback returns a [Feedback] that prints each event to standard
@@ -64,60 +53,42 @@ func NewStdoutFeedback() Feedback {
 // it with [Agent.SetFeedback].
 func NewWriterFeedback(w io.Writer) Feedback {
 	return &writerFeedback{
-		stdout: w,
+		out: w,
 	}
 }
 
-func (s *writerFeedback) ToolCalled(toolName string, args map[string]any) {
+func (w *writerFeedback) ToolCalled(toolName string, args map[string]any) {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(s.stdout, "Tool called:", toolName)
+		_, _ = fmt.Fprintln(w.out, "Tool called:", toolName)
 		return
 	}
 
-	_, _ = fmt.Fprintln(s.stdout, "Tool called:", toolName, args)
+	_, _ = fmt.Fprintln(w.out, "Tool called:", toolName, args)
 }
 
-func (s *writerFeedback) ToolReturned(toolName string, result string, err error,
-	elapsed time.Duration,
-) {
+func (w *writerFeedback) ToolReturned(toolName string, result string, err error, elapsed time.Duration) {
 	if err != nil {
-		_, _ = fmt.Fprintln(s.stdout, "Tool failed:", toolName, err, elapsed)
+		_, _ = fmt.Fprintln(w.out, "Tool failed:", toolName, err, elapsed)
 		return
 	}
 
-	_, _ = fmt.Fprintln(s.stdout, "Tool returned:", toolName, result, elapsed)
+	_, _ = fmt.Fprintln(w.out, "Tool returned:", toolName, result, elapsed)
 }
 
-func (s *writerFeedback) InterimTextReceived(content string) {
-	_, _ = fmt.Fprintln(s.stdout, "Interim text received:", content)
+func (w *writerFeedback) InterimTextReceived(content string) {
+	_, _ = fmt.Fprintln(w.out, "Interim text received:", content)
 }
 
-func (s *writerFeedback) ContextCompacted() {
-	_, _ = fmt.Fprintln(s.stdout, "Context was compacted")
+func (w *writerFeedback) ContextCompacted() {
+	_, _ = fmt.Fprintln(w.out, "Context was compacted")
 }
 
-func (s *writerFeedback) ContextCompactionFailed() {
-	_, _ = fmt.Fprintln(s.stdout, "Context compaction failed")
+func (w *writerFeedback) ContextCompactionFailed(err error) {
+	_, _ = fmt.Fprintln(w.out, "Context compaction failed:", err)
 }
 
-func (s *writerFeedback) TokensUsed(totalTokens, _ int) {
-	_, _ = fmt.Fprintln(s.stdout, "Tokens used:", totalTokens)
-}
-
-func (s *writerFeedback) SessionReset() {
-	_, _ = fmt.Fprintln(s.stdout, "Session reset")
-}
-
-func (s *writerFeedback) SessionStarted() {
-	_, _ = fmt.Fprintln(s.stdout, "New session started")
-}
-
-func (s *writerFeedback) SessionResumed(sessionID string) {
-	_, _ = fmt.Fprintln(s.stdout, "Session resumed:", sessionID)
-}
-
-func (s *writerFeedback) SessionClosed() {
-	_, _ = fmt.Fprintln(s.stdout, "Session closed")
+func (w *writerFeedback) TokensUsed(totalTokens, _ int) {
+	_, _ = fmt.Fprintln(w.out, "Tokens used:", totalTokens)
 }
 
 // NopFeedback is a [Feedback] that ignores every event. [New] installs it.
@@ -145,25 +116,9 @@ func (NopFeedback) ContextCompacted() {
 }
 
 // ContextCompactionFailed does nothing.
-func (NopFeedback) ContextCompactionFailed() {
+func (NopFeedback) ContextCompactionFailed(_ error) {
 }
 
 // TokensUsed does nothing.
 func (NopFeedback) TokensUsed(_, _ int) {
-}
-
-// SessionReset does nothing.
-func (NopFeedback) SessionReset() {
-}
-
-// SessionStarted does nothing.
-func (NopFeedback) SessionStarted() {
-}
-
-// SessionResumed does nothing.
-func (NopFeedback) SessionResumed(_ string) {
-}
-
-// SessionClosed does nothing.
-func (NopFeedback) SessionClosed() {
 }

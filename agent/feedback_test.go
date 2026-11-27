@@ -2,23 +2,21 @@ package agent
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func exerciseAllEvents(fb Feedback) {
-	fb.SessionStarted()
-	fb.SessionResumed("abc")
 	fb.ToolCalled("echo", nil)
 	fb.ToolReturned("echo", "ok", nil, time.Millisecond)
 	fb.InterimTextReceived("checking")
 	fb.ContextCompacted()
-	fb.ContextCompactionFailed()
+	fb.ContextCompactionFailed(errors.New("boom"))
 	fb.TokensUsed(5, 0)
-	fb.SessionReset()
-	fb.SessionClosed()
 }
 
 func TestNewWriterFeedback(t *testing.T) {
@@ -27,16 +25,6 @@ func TestNewWriterFeedback(t *testing.T) {
 		fire     func(Feedback)
 		expected string
 	}{
-		{
-			name:     "session started",
-			fire:     func(fb Feedback) { fb.SessionStarted() },
-			expected: "New session started\n",
-		},
-		{
-			name:     "session resumed",
-			fire:     func(fb Feedback) { fb.SessionResumed("abc") },
-			expected: "Session resumed: abc\n",
-		},
 		{
 			name:     "tool called",
 			fire:     func(fb Feedback) { fb.ToolCalled("get_weather", map[string]any{"city": "Lisbon"}) },
@@ -59,8 +47,8 @@ func TestNewWriterFeedback(t *testing.T) {
 		},
 		{
 			name:     "context compaction failed",
-			fire:     func(fb Feedback) { fb.ContextCompactionFailed() },
-			expected: "Context compaction failed\n",
+			fire:     func(fb Feedback) { fb.ContextCompactionFailed(errors.New("boom")) },
+			expected: "Context compaction failed: boom\n",
 		},
 		{
 			name: "tokens used",
@@ -68,16 +56,6 @@ func TestNewWriterFeedback(t *testing.T) {
 				fb.TokensUsed(115, 0)
 			},
 			expected: "Tokens used: 115\n",
-		},
-		{
-			name:     "session reset",
-			fire:     func(fb Feedback) { fb.SessionReset() },
-			expected: "Session reset\n",
-		},
-		{
-			name:     "session closed",
-			fire:     func(fb Feedback) { fb.SessionClosed() },
-			expected: "Session closed\n",
 		},
 	}
 
@@ -102,38 +80,34 @@ func TestNewWriterFeedback(t *testing.T) {
 		exerciseAllEvents(fb)
 		// then
 		result := out.String()
-		expected := "New session started\n" +
-			"Session resumed: abc\n" +
-			"Tool called: echo\n" +
+		expected := "Tool called: echo\n" +
 			"Tool returned: echo ok 1ms\n" +
 			"Interim text received: checking\n" +
 			"Context was compacted\n" +
-			"Context compaction failed\n" +
-			"Tokens used: 5\n" +
-			"Session reset\n" +
-			"Session closed\n"
+			"Context compaction failed: boom\n" +
+			"Tokens used: 5\n"
 		assert.Equal(t, expected, result)
 	})
 }
 
-type sessionStartCounter struct {
+type compactionFailureCounter struct {
 	NopFeedback
-	started int
+	failed int
 }
 
-func (c *sessionStartCounter) SessionStarted() {
-	c.started++
+func (c *compactionFailureCounter) ContextCompactionFailed(_ error) {
+	c.failed++
 }
 
 func TestNopFeedback(t *testing.T) {
 	t.Run("an embedding type receives the events it overrides", func(t *testing.T) {
 		// given
-		counter := &sessionStartCounter{}
-		agt := agentWithLLM(&fakeLLM{}, counter, Config{})
+		counter := &compactionFailureCounter{}
+		agt := failingCompactionAgent(counter)
 		// when
-		agt.StartSession(SessionConfig{Prompt: "p"})
-		agt.Close()
+		err := agt.CompactContext(t.Context())
 		// then
-		assert.Equal(t, 1, counter.started)
+		require.Error(t, err)
+		assert.Equal(t, 1, counter.failed)
 	})
 }

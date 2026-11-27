@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultKeepRecentTurns            = 2
+	keptRecentTurns                   = 2
 	defaultCompactionThresholdPercent = 85
 	summaryPrefix                     = "Summary of the conversation so far:\n"
 	summarySystemPrompt               = "You compress a conversation into a concise summary. " +
@@ -17,30 +17,24 @@ const (
 		"Reply with the summary only."
 )
 
-func compactionThreshold(contextSize, pctThreshold int) int {
-	if pctThreshold == 0 {
-		pctThreshold = defaultCompactionThresholdPercent
-	}
-
-	return contextSize * pctThreshold / 100
-}
-
-func indexOfTheBeginningOfTurnToKeep(messages []llm.Message) int {
-	lastIndex := len(messages) - 1
-	var turnsFound int
+func recentTurnsStart(messages []llm.Message) int {
+	start := len(messages) - 1
+	var turns int
 
 	for i, msg := range slices.Backward(messages) {
-		if _, ok := msg.(llm.UserMessage); ok {
-			lastIndex = i
-			turnsFound++
+		if _, ok := msg.(llm.UserMessage); !ok {
+			continue
+		}
 
-			if turnsFound == defaultKeepRecentTurns {
-				return lastIndex
-			}
+		start = i
+		turns++
+
+		if turns == keptRecentTurns {
+			break
 		}
 	}
 
-	return lastIndex
+	return start
 }
 
 func renderConversation(messages []llm.Message) string {
@@ -48,8 +42,6 @@ func renderConversation(messages []llm.Message) string {
 
 	for _, m := range messages {
 		switch v := m.(type) {
-		case llm.SystemMessage:
-			fmt.Fprintf(&b, "System: %s\n", v.Content)
 		case llm.UserMessage:
 			fmt.Fprintf(&b, "User: %s\n", v.Content)
 		case llm.AssistantMessage:
