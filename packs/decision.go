@@ -259,11 +259,10 @@ func askScore(ctx context.Context, client *decision.Decision, args map[string]an
 		return "", err
 	}
 
-	levelCount := min(len(answer.Legend), len(answer.Probabilities))
-	probabilities := make([]levelProbability, 0, levelCount)
+	probabilities := make([]levelProbability, 0, len(levels))
 
-	for i := range levelCount {
-		probability := levelProbability{Level: answer.Legend[i], Probability: answer.Probabilities[i]}
+	for i, level := range levels {
+		probability := levelProbability{Level: level, Probability: answer.Probabilities[i]}
 		probabilities = append(probabilities, probability)
 	}
 

@@ -1,21 +1,8 @@
 package decision
 
-// QuestionType is the kind of a [Question] and of the [Answer] it gets.
-type QuestionType string
-
-const (
-	// YesNoType marks a [YesNo] question and a [YesNoAnswer].
-	YesNoType QuestionType = "yes_no"
-	// ChoiceType marks a [Choice] question and a [ChoiceAnswer].
-	ChoiceType QuestionType = "choice"
-	// ScoreType marks a [Score] question and a [ScoreAnswer].
-	ScoreType QuestionType = "score"
-)
-
-// Question is a question to ask about a state. Only the question types in this
-// package implement it, so the set is closed. Type returns its kind.
+// Question is a question to ask about a state. [Decision.Ask] accepts only
+// [YesNo], [Choice] and [Score] values.
 type Question interface {
-	Type() QuestionType
 	isQuestion()
 }
 
@@ -30,11 +17,6 @@ type YesNo struct {
 	False string
 }
 
-// Type returns [YesNoType].
-func (YesNo) Type() QuestionType {
-	return YesNoType
-}
-
 func (YesNo) isQuestion() {}
 
 // Choice asks the model to pick one of several options. Its [ChoiceAnswer]
@@ -47,11 +29,6 @@ type Choice struct {
 	Options map[string]string
 }
 
-// Type returns [ChoiceType].
-func (Choice) Type() QuestionType {
-	return ChoiceType
-}
-
 func (Choice) isQuestion() {}
 
 // Score asks the model to rate the state on ordered levels. Its [ScoreAnswer]
@@ -62,11 +39,6 @@ type Score struct {
 	// Levels describes each level, lowest first. [Decision.Ask] rejects a
 	// question with fewer than two levels.
 	Levels []string
-}
-
-// Type returns [ScoreType].
-func (Score) Type() QuestionType {
-	return ScoreType
 }
 
 func (Score) isQuestion() {}

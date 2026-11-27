@@ -1,48 +1,27 @@
 package decision
 
-import (
-	"fmt"
-	"slices"
-	"strconv"
-)
-
-var orQuestionTypes = map[QuestionType]string{
-	YesNoType:  "noul",
-	ChoiceType: "choice",
-	ScoreType:  "score",
-}
-
-func questionValue[T Question](q Question) T {
-	if v, ok := q.(T); ok {
-		return v
-	}
-
-	return *(any(q).(*T))
-}
+import "fmt"
 
 func toORQuestions(questions map[string]Question) map[string]orQuestion {
 	converted := make(map[string]orQuestion, len(questions))
 
 	for id, q := range questions {
-		switch q.Type() {
-		case YesNoType:
-			question := questionValue[YesNo](q)
+		switch question := q.(type) {
+		case YesNo:
 			converted[id] = orQuestion{
-				Type:         orQuestionTypes[YesNoType],
+				Type:         "noul",
 				Instructions: question.Instructions,
 				Criteria:     toORYesNoCriteria(question),
 			}
-		case ChoiceType:
-			question := questionValue[Choice](q)
+		case Choice:
 			converted[id] = orQuestion{
-				Type:         orQuestionTypes[ChoiceType],
+				Type:         "choice",
 				Instructions: question.Instructions,
 				Criteria:     toORChoiceCriteria(question),
 			}
-		case ScoreType:
-			question := questionValue[Score](q)
+		case Score:
 			converted[id] = orQuestion{
-				Type:         orQuestionTypes[ScoreType],
+				Type:         "score",
 				Instructions: question.Instructions,
 				Criteria:     question.Levels,
 			}
@@ -84,22 +63,16 @@ func fromORToResponse(resp orDecisionResponse, questions map[string]Question) (*
 			return nil, fmt.Errorf("openrouter: %w for question %q", ErrMissingAnswer, id)
 		}
 
-		if apiAnswer.Type != orQuestionTypes[q.Type()] {
-			return nil, fmt.Errorf("openrouter: question %q of type %q answered with type %q", id, q.Type(), apiAnswer.Type)
-		}
-
-		switch q.Type() {
-		case YesNoType:
+		switch question := q.(type) {
+		case YesNo:
 			answers[id] = YesNoAnswer{Value: apiAnswer.Noul}
-		case ChoiceType:
+		case Choice:
 			answers[id] = ChoiceAnswer{
 				Selected:      apiAnswer.Choice,
 				Probabilities: apiAnswer.Probabilities,
 				Confidence:    apiAnswer.Confidence,
 			}
-		case ScoreType:
-			question := questionValue[Score](q)
-
+		case Score:
 			answer, err := fromORToScoreAnswer(apiAnswer, question)
 			if err != nil {
 				return nil, fmt.Errorf("openrouter: question %q: %w", id, err)
@@ -129,21 +102,7 @@ func fromORToScoreAnswer(apiAnswer orAnswer, question Score) (ScoreAnswer, error
 
 	return ScoreAnswer{
 		Score:         apiAnswer.Score,
-		Legend:        slices.Clone(question.Levels),
 		Probabilities: probabilities,
 		Confidence:    apiAnswer.Confidence,
 	}, nil
-}
-
-func toLevel(key string, levels int) (int, error) {
-	level, err := strconv.Atoi(key)
-	if err != nil {
-		return 0, fmt.Errorf("level %q is not a number", key)
-	}
-
-	if level < 0 || level >= levels {
-		return 0, fmt.Errorf("level %d is outside the %d levels asked", level, levels)
-	}
-
-	return level, nil
 }

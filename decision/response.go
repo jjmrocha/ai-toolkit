@@ -1,12 +1,15 @@
 package decision
 
-import "time"
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
 
-// Answer is the answer to one question. Only the answer types in this package
-// implement it, one per [QuestionType]. Type returns which one, so a caller can
-// switch on it before reading the fields.
+// Answer is the answer to one question: a [YesNoAnswer] for a [YesNo], a
+// [ChoiceAnswer] for a [Choice] and a [ScoreAnswer] for a [Score]. Read it with
+// a type assertion or a type switch.
 type Answer interface {
-	Type() QuestionType
 	isAnswer()
 }
 
@@ -14,11 +17,6 @@ type Answer interface {
 type YesNoAnswer struct {
 	// Value is the probability that the answer is yes, from 0 (no) to 1 (yes).
 	Value float64
-}
-
-// Type returns [YesNoType].
-func (YesNoAnswer) Type() QuestionType {
-	return YesNoType
 }
 
 func (YesNoAnswer) isAnswer() {}
@@ -34,11 +32,6 @@ type ChoiceAnswer struct {
 	Confidence float64
 }
 
-// Type returns [ChoiceType].
-func (ChoiceAnswer) Type() QuestionType {
-	return ChoiceType
-}
-
 func (ChoiceAnswer) isAnswer() {}
 
 // ScoreAnswer is the answer to a [Score] question.
@@ -46,19 +39,12 @@ type ScoreAnswer struct {
 	// Score is the probability-weighted position across the levels, from 0 to the
 	// last level's index. It can fall between two levels.
 	Score float64
-	// Legend describes each level, in the question's order.
-	Legend []string
-	// Probabilities is each level's probability, indexed like Legend. They sum to
-	// 1.
+	// Probabilities is each level's probability, indexed like the question's
+	// Levels. They sum to 1.
 	Probabilities []float64
 	// Confidence is how concentrated Probabilities is, from 0 to 1: how sure the
 	// model is, not how likely it is to be right.
 	Confidence float64
-}
-
-// Type returns [ScoreType].
-func (ScoreAnswer) Type() QuestionType {
-	return ScoreType
 }
 
 func (ScoreAnswer) isAnswer() {}
@@ -78,4 +64,17 @@ type Stats struct {
 	// Duration is how long the provider call took, timed by
 	// [Decision.Ask].
 	Duration time.Duration
+}
+
+func toLevel(key string, levels int) (int, error) {
+	level, err := strconv.Atoi(key)
+	if err != nil {
+		return 0, fmt.Errorf("level %q is not a number", key)
+	}
+
+	if level < 0 || level >= levels {
+		return 0, fmt.Errorf("level %d is outside the %d levels asked", level, levels)
+	}
+
+	return level, nil
 }

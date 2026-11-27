@@ -23,6 +23,10 @@ func (f fakeProvider) currentModel() string {
 	return f.currentModelFunc()
 }
 
+type embeddedYesNo struct {
+	YesNo
+}
+
 func TestNew(t *testing.T) {
 	errorCases := []struct {
 		name        string
@@ -143,7 +147,8 @@ func TestDecisionAsk(t *testing.T) {
 		}{
 			{name: "only yes described", question: YesNo{Instructions: "Is it?", True: "It is"}},
 			{name: "only no described", question: YesNo{Instructions: "Is it?", False: "It is not"}},
-			{name: "only yes described by pointer", question: &YesNo{Instructions: "Is it?", True: "It is"}},
+			{name: "pointer question", question: &YesNo{Instructions: "Is it?"}},
+			{name: "caller type embedding a question", question: embeddedYesNo{YesNo{Instructions: "Is it?"}}},
 			{name: "choice without options", question: Choice{Instructions: "Which one?"}},
 			{name: "score without levels", question: Score{Instructions: "How much?"}},
 			{name: "choice with one option", question: Choice{Instructions: "Which one?", Options: map[string]string{"only": ""}}},

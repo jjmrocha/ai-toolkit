@@ -1,39 +1,27 @@
 package decision
 
-import (
-	"fmt"
-	"slices"
-)
-
-var ollamaQuestionTypes = map[QuestionType]string{
-	YesNoType:  "noul",
-	ChoiceType: "choice",
-	ScoreType:  "score",
-}
+import "fmt"
 
 func toOllamaQuestions(questions map[string]Question) map[string]ollamaQuestion {
 	converted := make(map[string]ollamaQuestion, len(questions))
 
 	for id, q := range questions {
-		switch q.Type() {
-		case YesNoType:
-			question := questionValue[YesNo](q)
+		switch question := q.(type) {
+		case YesNo:
 			converted[id] = ollamaQuestion{
-				Type:         ollamaQuestionTypes[YesNoType],
+				Type:         "noul",
 				Instructions: question.Instructions,
 				Criteria:     toOllamaYesNoCriteria(question),
 			}
-		case ChoiceType:
-			question := questionValue[Choice](q)
+		case Choice:
 			converted[id] = ollamaQuestion{
-				Type:         ollamaQuestionTypes[ChoiceType],
+				Type:         "choice",
 				Instructions: question.Instructions,
 				Criteria:     toOllamaChoiceCriteria(question),
 			}
-		case ScoreType:
-			question := questionValue[Score](q)
+		case Score:
 			converted[id] = ollamaQuestion{
-				Type:         ollamaQuestionTypes[ScoreType],
+				Type:         "score",
 				Instructions: question.Instructions,
 				Criteria:     question.Levels,
 			}
@@ -75,22 +63,16 @@ func fromOllamaToResponse(resp ollamaDecisionResponse, questions map[string]Ques
 			return nil, fmt.Errorf("ollama: %w for question %q", ErrMissingAnswer, id)
 		}
 
-		if apiAnswer.Type != ollamaQuestionTypes[q.Type()] {
-			return nil, fmt.Errorf("ollama: question %q of type %q answered with type %q", id, q.Type(), apiAnswer.Type)
-		}
-
-		switch q.Type() {
-		case YesNoType:
+		switch question := q.(type) {
+		case YesNo:
 			answers[id] = YesNoAnswer{Value: apiAnswer.Noul}
-		case ChoiceType:
+		case Choice:
 			answers[id] = ChoiceAnswer{
 				Selected:      apiAnswer.Choice,
 				Probabilities: apiAnswer.Probabilities,
 				Confidence:    apiAnswer.Confidence,
 			}
-		case ScoreType:
-			question := questionValue[Score](q)
-
+		case Score:
 			answer, err := fromOllamaToScoreAnswer(apiAnswer, question)
 			if err != nil {
 				return nil, fmt.Errorf("ollama: question %q: %w", id, err)
@@ -120,7 +102,6 @@ func fromOllamaToScoreAnswer(apiAnswer ollamaAnswer, question Score) (ScoreAnswe
 
 	return ScoreAnswer{
 		Score:         apiAnswer.Score,
-		Legend:        slices.Clone(question.Levels),
 		Probabilities: probabilities,
 		Confidence:    apiAnswer.Confidence,
 	}, nil

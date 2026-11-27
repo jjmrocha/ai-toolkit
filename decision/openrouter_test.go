@@ -24,7 +24,7 @@ func TestNewOpenRouter(t *testing.T) {
 		result, err := newOpenRouter(Config{APIKey: "sk-test", Model: "typesafe/jev-1.13"})
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, openrouterBaseURL, result.config.BaseURL)
+		assert.Equal(t, openrouterBaseURL, result.client.BaseURL)
 	})
 }
 

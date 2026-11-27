@@ -81,15 +81,6 @@ func TestToORQuestions(t *testing.T) {
 		// then
 		assert.Equal(t, expected, result)
 	})
-
-	t.Run("accepts questions passed as pointers", func(t *testing.T) {
-		// given
-		questions := map[string]Question{"is_urgent": &YesNo{Instructions: "Urgent?"}}
-		// when
-		result := toORQuestions(questions)
-		// then
-		assert.Equal(t, "Urgent?", result["is_urgent"].Instructions)
-	})
 }
 
 func TestFromORToResponse(t *testing.T) {
@@ -129,7 +120,6 @@ func TestFromORToResponse(t *testing.T) {
 				},
 				"urgency": ScoreAnswer{
 					Score:         1.99,
-					Legend:        []string{"Later", "This week", "Now"},
 					Probabilities: []float64{0, 0.01, 0.99},
 					Confidence:    0.99,
 				},
@@ -165,7 +155,6 @@ func TestFromORToResponse(t *testing.T) {
 		onlyScore := map[string]Question{"urgency": questions["urgency"]}
 		expected := ScoreAnswer{
 			Score:         1.99,
-			Legend:        []string{"Later", "This week", "Now"},
 			Probabilities: []float64{0, 0.01, 0.99},
 			Confidence:    0.99,
 		}
@@ -187,7 +176,6 @@ func TestFromORToResponse(t *testing.T) {
 		onlyScore := map[string]Question{"urgency": questions["urgency"]}
 		expected := ScoreAnswer{
 			Score:         1.2,
-			Legend:        []string{"Later", "This week", "Now"},
 			Probabilities: []float64{0.4, 0, 0.6},
 		}
 		// when
@@ -201,10 +189,6 @@ func TestFromORToResponse(t *testing.T) {
 		name   string
 		answer orAnswer
 	}{
-		{
-			name:   "the answer type does not match the question",
-			answer: orAnswer{Type: "noul", Noul: 0.5},
-		},
 		{
 			name: "a score level key is not a number",
 			answer: orAnswer{

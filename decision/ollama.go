@@ -14,24 +14,24 @@ const (
 )
 
 type ollama struct {
-	config Config
+	model  string
 	client *resty.Client
 }
 
-func newOllama(cfg Config) (*ollama, error) {
+func newOllama(cfg Config) *ollama {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = ollamaBaseURL
 	}
 
 	return &ollama{
-		config: cfg,
+		model:  cfg.Model,
 		client: rest.NewClient(cfg.BaseURL),
-	}, nil
+	}
 }
 
 func (o *ollama) ask(ctx context.Context, req Request) (*Response, error) {
 	request := ollamaDecisionRequest{
-		Model:     o.config.Model,
+		Model:     o.model,
 		State:     req.State,
 		Questions: toOllamaQuestions(req.Questions),
 	}
@@ -54,5 +54,5 @@ func (o *ollama) ask(ctx context.Context, req Request) (*Response, error) {
 }
 
 func (o *ollama) currentModel() string {
-	return o.config.Model
+	return o.model
 }

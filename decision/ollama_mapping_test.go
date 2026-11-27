@@ -81,15 +81,6 @@ func TestToOllamaQuestions(t *testing.T) {
 		// then
 		assert.Equal(t, expected, result)
 	})
-
-	t.Run("accepts questions passed as pointers", func(t *testing.T) {
-		// given
-		questions := map[string]Question{"refund": &YesNo{Instructions: "Refund?"}}
-		// when
-		result := toOllamaQuestions(questions)
-		// then
-		assert.Equal(t, "Refund?", result["refund"].Instructions)
-	})
 }
 
 func TestFromOllamaToResponse(t *testing.T) {
@@ -145,7 +136,6 @@ func TestFromOllamaToResponse(t *testing.T) {
 			},
 			"urgency": ScoreAnswer{
 				Score:         0.693,
-				Legend:        []string{"Routine", "Soon", "Urgent"},
 				Probabilities: []float64{0.482, 0.342, 0.175},
 				Confidence:    0.068,
 			},
@@ -167,7 +157,6 @@ func TestFromOllamaToResponse(t *testing.T) {
 		onlyScore := map[string]Question{"urgency": choiceAndScore["urgency"]}
 		expected := ScoreAnswer{
 			Score:         1.2,
-			Legend:        []string{"Routine", "Soon", "Urgent"},
 			Probabilities: []float64{0.4, 0, 0.6},
 		}
 		// when
@@ -210,16 +199,5 @@ func TestFromOllamaToResponse(t *testing.T) {
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrMissingAnswer)
-	})
-
-	t.Run("an answer of another type than its question is an error", func(t *testing.T) {
-		// given
-		apiResp := ollamaDecisionResponse{Answers: map[string]ollamaAnswer{"refund": {Type: "choice"}}}
-		// when
-		result, err := fromOllamaToResponse(apiResp, questions)
-		// then
-		assert.Nil(t, result)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `answered with type "choice"`)
 	})
 }

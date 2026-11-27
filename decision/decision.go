@@ -3,7 +3,6 @@ package decision
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"time"
 )
 
@@ -26,8 +25,6 @@ func New(cfg Config) (*Decision, error) {
 		return nil, ErrMissingModel
 	}
 
-	var provider decisionProvider
-
 	switch cfg.Provider {
 	case ProviderOpenRouter:
 		p, err := newOpenRouter(cfg)
@@ -35,19 +32,12 @@ func New(cfg Config) (*Decision, error) {
 			return nil, err
 		}
 
-		provider = p
+		return &Decision{provider: p}, nil
 	case ProviderOllama:
-		p, err := newOllama(cfg)
-		if err != nil {
-			return nil, err
-		}
-
-		provider = p
+		return &Decision{provider: newOllama(cfg)}, nil
 	default:
 		return nil, ErrUnsupportedProvider
 	}
-
-	return &Decision{provider: provider}, nil
 }
 
 // Ask sends req.Questions about req.State to the model and returns one answer
@@ -79,30 +69,21 @@ func (d *Decision) Ask(ctx context.Context, req Request) (*Response, error) {
 }
 
 func validateQuestion(id string, q Question) error {
-	if q == nil {
-		return fmt.Errorf("%w: question %q is nil", ErrInvalidQuestion, id)
-	}
-
-	if v := reflect.ValueOf(q); v.Kind() == reflect.Pointer && v.IsNil() {
-		return fmt.Errorf("%w: question %q is nil", ErrInvalidQuestion, id)
-	}
-
-	switch q.Type() {
-	case YesNoType:
-		question := questionValue[YesNo](q)
+	switch question := q.(type) {
+	case YesNo:
 		if (question.True == "") != (question.False == "") {
 			return fmt.Errorf("%w: yes/no question %q describes one answer, expected both or neither", ErrInvalidQuestion, id)
 		}
-	case ChoiceType:
-		question := questionValue[Choice](q)
+	case Choice:
 		if len(question.Options) < 2 {
 			return fmt.Errorf("%w: choice question %q has %d options, expected 2 or more", ErrInvalidQuestion, id, len(question.Options))
 		}
-	case ScoreType:
-		question := questionValue[Score](q)
+	case Score:
 		if len(question.Levels) < 2 {
 			return fmt.Errorf("%w: score question %q has %d levels, expected 2 or more", ErrInvalidQuestion, id, len(question.Levels))
 		}
+	default:
+		return fmt.Errorf("%w: question %q is not a YesNo, Choice or Score value", ErrInvalidQuestion, id)
 	}
 
 	return nil

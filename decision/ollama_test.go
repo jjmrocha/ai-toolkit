@@ -14,18 +14,16 @@ import (
 func TestNewOllama(t *testing.T) {
 	t.Run("succeeds without an API key", func(t *testing.T) {
 		// when
-		result, err := newOllama(Config{Model: "nimble"})
+		result := newOllama(Config{Model: "nimble"})
 		// then
-		require.NoError(t, err)
 		assert.Equal(t, "nimble", result.currentModel())
 	})
 
 	t.Run("applies the default base URL when none is provided", func(t *testing.T) {
 		// when
-		result, err := newOllama(Config{Model: "nimble"})
+		result := newOllama(Config{Model: "nimble"})
 		// then
-		require.NoError(t, err)
-		assert.Equal(t, ollamaBaseURL, result.config.BaseURL)
+		assert.Equal(t, ollamaBaseURL, result.client.BaseURL)
 	})
 }
 
@@ -77,11 +75,10 @@ func TestOllamaAsk(t *testing.T) {
 			writeJSON(t, w, `{"answers":{"refund":{"type":"noul","noul":0.997}},"usage":{}}`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOllama(Config{Model: "nimble", BaseURL: server.URL, APIKey: "sk-test"})
-		require.NoError(t, err)
+		o := newOllama(Config{Model: "nimble", BaseURL: server.URL, APIKey: "sk-test"})
 		request := Request{Questions: map[string]Question{"refund": YesNo{Instructions: "Refund?"}}}
 		// when
-		_, err = o.ask(t.Context(), request)
+		_, err := o.ask(t.Context(), request)
 		// then
 		require.NoError(t, err)
 		assert.Empty(t, gotAuth)
@@ -163,7 +160,6 @@ func TestOllamaAsk(t *testing.T) {
 				"refund": YesNoAnswer{Value: 0.997},
 				"urgency": ScoreAnswer{
 					Score:         0.693,
-					Legend:        []string{"Routine", "Soon", "Urgent"},
 					Probabilities: []float64{0.482, 0.342, 0.175},
 					Confidence:    0.068,
 				},
@@ -216,9 +212,5 @@ func newTestOllama(t testing.TB, handler http.HandlerFunc) *ollama {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	o, err := newOllama(Config{Model: "nimble", BaseURL: server.URL})
-	if err != nil {
-		t.Fatalf("newOllama: unexpected error: %v", err)
-	}
-	return o
+	return newOllama(Config{Model: "nimble", BaseURL: server.URL})
 }
