@@ -1,8 +1,8 @@
 // Package subagent lets a program hand a task to a second agent with its own
 // conversation, and get back only the answer. A [Manager] holds the kinds of
-// sub-agent the program offers, each registered with [Manager.Register]: a
-// [Config] with its name, description and prompt, then the [agent.Agent] that
-// runs it and the tools and skills each run starts with. [Manager.Run] starts a
+// sub-agent the program offers, each registered with [Manager.Register] as a
+// [Config]: its name, description and prompt, the [agent.Agent] that runs it,
+// and the tools and skills each run starts with. [Manager.Run] starts a
 // session on that agent, runs the task to its final answer and closes the
 // session.
 //
@@ -30,10 +30,10 @@
 // Giving a sub-agent the ToolBox the sub-agent tool is registered in lets its
 // children start children with no limit, and, if it has skills, removes that
 // ToolBox's skill tools when a child ends. And two runs at the same time must
-// not share an [agent.Agent], which is not safe for concurrent use, nor a
-// ToolBox with skills, whose skill tools the first to end would remove.
-// [Manager.Run] refuses a second run of a name while the first is in progress,
-// with [ErrAgentBusy], but it cannot see two names that share one agent.
+// not share a ToolBox with skills, whose skill tools the first to end would
+// remove. Sharing an [agent.Agent] is safe: [Manager.Run] refuses a second run
+// on an agent while the first is in progress, with [ErrAgentBusy], whatever
+// names they were registered under.
 //
 // To let a model start sub-agents, register the tool with packs.SubAgentTools.
 package subagent

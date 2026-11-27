@@ -32,10 +32,10 @@ type Feedback interface {
 	// that call's error. The conversation is left as it was, and compaction is
 	// tried again after the next completed turn.
 	ContextCompactionFailed(err error)
-	// TokensUsed fires after each response that asks for tools, so token usage can
-	// be tracked before the final answer. The final answer's usage is in
-	// [Response.Metadata]. cacheReadTokens is the part of that response's prompt
-	// read from the prompt cache.
+	// TokensUsed fires after each response, the final answer included, so token
+	// usage can be tracked while the round runs. totalTokens is that response's
+	// total. cacheReadTokens is the part of that response's prompt read from the
+	// prompt cache.
 	TokensUsed(totalTokens, cacheReadTokens int)
 }
 

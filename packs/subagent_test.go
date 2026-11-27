@@ -51,9 +51,9 @@ func newSubAgentManager(t *testing.T, reply string) *subagent.Manager {
 	child := newSubAgentChild(t, reply)
 	manager := subagent.NewManager()
 
-	require.NoError(t, manager.Register(subagent.Config{Name: "review", Description: "Reviews code"}, child, nil, nil))
-	require.NoError(t, manager.Register(subagent.Config{Name: "plain"}, child, nil, nil))
-	require.NoError(t, manager.Register(subagent.Config{Name: "explore", Description: "Finds code"}, child, nil, nil))
+	require.NoError(t, manager.Register(subagent.Config{Name: "review", Description: "Reviews code", Agent: child}))
+	require.NoError(t, manager.Register(subagent.Config{Name: "plain", Agent: child}))
+	require.NoError(t, manager.Register(subagent.Config{Name: "explore", Description: "Finds code", Agent: child}))
 
 	return manager
 }
@@ -137,7 +137,7 @@ func TestSubAgentTools(t *testing.T) {
 		defer func() { _ = pack.Close() }()
 
 		late := newSubAgentChild(t, subagentAnswerReply)
-		require.NoError(t, manager.Register(subagent.Config{Name: "late"}, late, nil, nil))
+		require.NoError(t, manager.Register(subagent.Config{Name: "late", Agent: late}))
 		// when
 		result, ok := toolBox.Tool(subagentToolName)
 		// then

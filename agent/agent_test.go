@@ -779,7 +779,7 @@ func TestProcess(t *testing.T) {
 		assert.Equal(t, 2, result.Metadata.Iterations)
 	})
 
-	t.Run("fires TokensUsed for each intermediate response, but not the final one", func(t *testing.T) {
+	t.Run("fires TokensUsed for each response, the final one included", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{
@@ -798,18 +798,18 @@ func TestProcess(t *testing.T) {
 		_, err := agt.Process(t.Context(), "hi")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, []int{15, 30}, fb.stats)
-		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed", "ToolCalled", "ToolReturned"}, fb.events)
+		assert.Equal(t, []int{15, 30, 20}, fb.stats)
+		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
 	})
 
-	t.Run("passes each intermediate response's cache-read tokens to TokensUsed", func(t *testing.T) {
+	t.Run("passes each response's cache-read tokens to TokensUsed", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{
 			replies: []*llm.AssistantMessage{
 				{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "echo"}}, Stats: llm.Stats{PromptTokens: 10, CacheReadTokens: 4, TotalTokens: 15}},
 				{ToolCalls: []llm.ToolCall{{ID: "c2", Name: "echo"}}, Stats: llm.Stats{PromptTokens: 20, CacheReadTokens: 8, TotalTokens: 30}},
-				{Content: "done", Stats: llm.Stats{TotalTokens: 20}},
+				{Content: "done", Stats: llm.Stats{CacheReadTokens: 2, TotalTokens: 20}},
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
@@ -817,7 +817,7 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
 		agt := agentWithLLM(fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
-		expected := []int{4, 8}
+		expected := []int{4, 8, 2}
 		// when
 		_, err := agt.Process(t.Context(), "hi")
 		// then
@@ -844,7 +844,7 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Let me check"}, fb.interim)
-		assert.Equal(t, []string{"InterimTextReceived", "TokensUsed", "ToolCalled", "ToolReturned"}, fb.events)
+		assert.Equal(t, []string{"InterimTextReceived", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
 	})
 
 	t.Run("does not fire InterimTextReceived when tool calls come without text", func(t *testing.T) {
@@ -961,7 +961,7 @@ func TestProcess(t *testing.T) {
 		_, err := agt.Process(t.Context(), "hi")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned"}, fb.events)
+		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
 	})
 
 	t.Run("returns ErrMaxIterations when the iteration cap is reached", func(t *testing.T) {

@@ -343,9 +343,11 @@ explorer := subagent.Config{
 	Name:        "explore",
 	Description: "Finds code and answers questions about the codebase",
 	Prompt:      "You explore a codebase and report what you find.",
+	Agent:       explorerAgent,
+	ToolBox:     readOnlyTools,
 }
 
-if err := manager.Register(explorer, explorerAgent, readOnlyTools, nil); err != nil {
+if err := manager.Register(explorer); err != nil {
 	return err
 }
 
@@ -360,7 +362,7 @@ defer pack.Close()
 - Each run starts a new conversation and closes it after the final answer. The calling agent gets only the answer, so its context stays small.
 - The `subagent` tool's description lists the sub-agents, and the model picks one by name. Register every sub-agent before you call `SubAgentTools`.
 - To start a sub-agent from your own code, call `Run`.
-- Only one run of a sub-agent can be in progress at a time. While it runs, `Run` returns `ErrAgentBusy` for the same name.
+- Only one run of an `agent.Agent` can be in progress at a time. While it runs, `Run` returns `ErrAgentBusy` for every name registered with that agent.
 - `SetFeedback` installs a `Feedback` that reports the start, end, tool calls and token usage of each run. Each event includes the sub-agent's name.
 - `Run` replaces the `agent.Feedback` of the sub-agent's agent.
 - `SetDebugger` installs a `Debugger` that receives the full conversation and the error of each run, so you can save it and review how the sub-agent followed its instructions. A failed run gives the conversation up to where the child stopped.

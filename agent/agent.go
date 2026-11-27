@@ -233,12 +233,11 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		}
 
 		a.messages = append(a.messages, *response)
+		a.reportReply(response)
 
 		if len(response.ToolCalls) == 0 {
 			return finalResponse(response, metadata), nil
 		}
-
-		a.reportInterimReply(response)
 
 		results, elapsed := a.runToolCalls(ctx, response.ToolCalls)
 		a.messages = append(a.messages, results...)
@@ -283,8 +282,8 @@ func finalResponse(reply *llm.AssistantMessage, metadata Metadata) *Response {
 	return &Response{Content: reply.Content, Metadata: metadata}
 }
 
-func (a *Agent) reportInterimReply(reply *llm.AssistantMessage) {
-	if reply.Content != "" {
+func (a *Agent) reportReply(reply *llm.AssistantMessage) {
+	if reply.Content != "" && len(reply.ToolCalls) > 0 {
 		a.feedback.InterimTextReceived(reply.Content)
 	}
 

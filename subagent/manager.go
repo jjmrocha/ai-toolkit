@@ -8,18 +8,8 @@ import (
 	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/agent"
-	"github.com/jjmrocha/ai-toolkit/skills"
-	"github.com/jjmrocha/ai-toolkit/tools"
 	"github.com/jjmrocha/go-algo/fn"
 )
-
-type subAgent struct {
-	config  Config
-	agent   *agent.Agent
-	toolBox *tools.ToolBox
-	skills  *skills.Collection
-	busy    chan struct{}
-}
 
 type childFeedback struct {
 	agent.NopFeedback
@@ -37,11 +27,11 @@ func (c *childFeedback) TokensUsed(totalTokens, cacheReadTokens int) {
 
 // Manager holds the sub-agents a program offers, by name. Add one with
 // [Manager.Register], list them with [Manager.Agents] and run a child of one
-// with [Manager.Run]. It is safe for concurrent use, within the limit
-// [Manager.Run] states.
+// with [Manager.Run]. It is safe for concurrent use.
 type Manager struct {
 	mu       sync.RWMutex
-	agents   map[string]subAgent
+	agents   map[string]Config
+	running  map[*agent.Agent]bool
 	fb       Feedback
 	debugger Debugger
 }
@@ -49,17 +39,18 @@ type Manager struct {
 // NewManager returns an empty [Manager].
 func NewManager() *Manager {
 	return &Manager{
-		agents: make(map[string]subAgent),
-		fb:     NopFeedback{},
+		agents:  make(map[string]Config),
+		running: make(map[*agent.Agent]bool),
+		fb:      NopFeedback{},
 	}
 }
 
 // SetFeedback replaces the [Feedback] that receives the events of every run,
-// for example with a chat UI's own. A nil fb is ignored. A run in progress keeps
-// the Feedback it started with.
+// for example with a chat UI's own. A nil fb installs [NopFeedback], which is
+// the default. A run in progress keeps the Feedback it started with.
 func (m *Manager) SetFeedback(fb Feedback) {
 	if fb == nil {
-		return
+		fb = NopFeedback{}
 	}
 
 	m.mu.Lock()
@@ -78,42 +69,24 @@ func (m *Manager) SetDebugger(d Debugger) {
 	m.debugger = d
 }
 
-// Register stores a sub-agent under cfg.Name, replacing any with that name.
-//
-// agent runs the tasks: every [Manager.Run] starts a new session on it and
-// closes it afterwards. It brings its own model and iteration cap. [Manager.Run]
-// replaces its [agent.Feedback] with one that reports to the manager's
-// [Feedback]. It must not be the agent that asks for the sub-agent, whose
-// conversation the run would replace.
-//
-// toolBox holds the tools the child may call; nil means no tools. Its
-// [tools.Interceptor], if any, is the only one consulted for the child's calls.
-// skills are the skills the child may load, registered in toolBox for the
-// length of a run; nil or empty means no skills.
+// Register stores cfg under cfg.Name, replacing any sub-agent with that name.
+// See [Config] for what each field means.
 //
 // Register returns [ErrNoName] when cfg.Name is empty and [ErrNoAgent] when
-// agent is nil, registering nothing.
-func (m *Manager) Register(cfg Config, agent *agent.Agent, toolBox *tools.ToolBox, skills *skills.Collection) error {
+// cfg.Agent is nil, registering nothing.
+func (m *Manager) Register(cfg Config) error {
 	if cfg.Name == "" {
 		return ErrNoName
 	}
 
-	if agent == nil {
+	if cfg.Agent == nil {
 		return ErrNoAgent
-	}
-
-	registered := subAgent{
-		config:  cfg,
-		agent:   agent,
-		toolBox: toolBox,
-		skills:  skills,
-		busy:    make(chan struct{}, 1),
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	m.agents[cfg.Name] = registered
+	m.agents[cfg.Name] = cfg
 
 	return nil
 }
@@ -124,89 +97,96 @@ func (m *Manager) Agents() []Info {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	return fn.Map(m.names(), func(name string) Info {
-		cfg := m.agents[name].config
-
-		return Info{
-			Name:        cfg.Name,
-			Description: cfg.Description,
-		}
+	return fn.Map(slices.Sorted(maps.Keys(m.agents)), func(name string) Info {
+		return Info{Name: name, Description: m.agents[name].Description}
 	})
 }
 
 // Run gives prompt to the agent registered under name and returns its final
-// answer, which may be empty. It starts a new session on the registered
-// [agent.Agent] with the sub-agent's prompt, tools and skills, sends prompt as
-// the first user message under ctx, and closes the session before returning.
-// So the agent sees nothing but prompt, and no conversation outlives the call.
-// Run reports the run's events to the manager's [Feedback]; see
-// [Manager.SetFeedback]. Run also gives the conversation and the error, on
-// success or failure, to the manager's [Debugger], if one is set; see
-// [Manager.SetDebugger].
+// answer, which may be empty. It starts a new session on Config.Agent with the
+// sub-agent's prompt, tools and skills, sends prompt as the first user message
+// under ctx, and closes the session before returning. So the agent sees nothing
+// but prompt, and no conversation outlives the call. Run reports the run's
+// events to the manager's [Feedback]; see [Manager.SetFeedback]. Run also gives
+// the conversation and the error, on success or failure, to the manager's
+// [Debugger], if one is set; see [Manager.SetDebugger].
 //
 // Run returns [ErrNoPrompt] when prompt is empty, [ErrAgentNotFound] when no
-// agent is registered under name, and [ErrAgentBusy] when another run of name
-// is still in progress, in each case without calling the model. An error from
-// [agent.Agent.Process], such as [agent.ErrMaxIterations], is returned
-// unchanged.
-//
-// An [agent.Agent] is not safe for concurrent use. Run keeps two runs of one
-// name apart, but two names registered with the same agent must not run at the
-// same time.
+// agent is registered under name, and [ErrAgentBusy] when another run on the
+// same [agent.Agent] is still in progress, even one started under a different
+// name. In each case it does not call the model. An
+// error from [agent.Agent.Process], such as [agent.ErrMaxIterations], is
+// returned unchanged.
 func (m *Manager) Run(ctx context.Context, name string, prompt string) (string, error) {
 	if prompt == "" {
 		return "", ErrNoPrompt
 	}
 
-	m.mu.RLock()
-	fb := m.fb
-	debugger := m.debugger
-	registered, ok := m.agents[name]
-	m.mu.RUnlock()
+	run, err := m.startRun(name)
+	if err != nil {
+		return "", err
+	}
+	defer m.endRun(run)
 
+	return run.process(ctx, prompt)
+}
+
+type childRun struct {
+	cfg      Config
+	fb       Feedback
+	debugger Debugger
+}
+
+func (m *Manager) startRun(name string) (*childRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	cfg, ok := m.agents[name]
 	if !ok {
-		return "", fmt.Errorf("subagent: %w: %s", ErrAgentNotFound, name)
+		return nil, fmt.Errorf("subagent: %w: %s", ErrAgentNotFound, name)
 	}
 
-	select {
-	case registered.busy <- struct{}{}:
-	default:
-		return "", fmt.Errorf("subagent: %w: %s", ErrAgentBusy, name)
+	if m.running[cfg.Agent] {
+		return nil, fmt.Errorf("subagent: %w: %s", ErrAgentBusy, name)
 	}
 
-	defer func() { <-registered.busy }()
+	m.running[cfg.Agent] = true
 
-	child := registered.agent
+	return &childRun{cfg: cfg, fb: m.fb, debugger: m.debugger}, nil
+}
+
+func (m *Manager) endRun(run *childRun) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	delete(m.running, run.cfg.Agent)
+}
+
+func (r *childRun) process(ctx context.Context, prompt string) (string, error) {
+	child := r.cfg.Agent
 	defer child.Close()
 
-	child.SetFeedback(&childFeedback{name: name, fb: fb})
-	fb.SubagentStarted(name)
+	child.SetFeedback(&childFeedback{name: r.cfg.Name, fb: r.fb})
+	r.fb.SubagentStarted(r.cfg.Name)
 
 	session := agent.SessionConfig{
-		Prompt:  registered.config.Prompt,
-		ToolBox: registered.toolBox,
-		Skills:  registered.skills,
+		Prompt:  r.cfg.Prompt,
+		ToolBox: r.cfg.ToolBox,
+		Skills:  r.cfg.Skills,
 	}
 	child.StartSession(session)
 
 	response, err := child.Process(ctx, prompt)
-	if err == nil {
-		fb.TokensUsed(name, response.Metadata.TotalTokens, response.Metadata.CacheReadTokens)
+
+	if r.debugger != nil {
+		r.debugger(r.cfg.Name, child.Messages(), err)
 	}
 
-	if debugger != nil {
-		debugger(name, child.Messages(), err)
-	}
-
-	fb.SubagentFinished(name, err)
+	r.fb.SubagentFinished(r.cfg.Name, err)
 
 	if err != nil {
 		return "", err
 	}
 
 	return response.Content, nil
-}
-
-func (m *Manager) names() []string {
-	return slices.Sorted(maps.Keys(m.agents))
 }
