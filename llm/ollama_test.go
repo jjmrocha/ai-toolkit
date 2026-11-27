@@ -18,7 +18,7 @@ func TestNewOllama(t *testing.T) {
 		result, err := newOllama(Config{Model: "llama3.2"})
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, ollamaBaseURL, result.config.BaseURL)
+		assert.Equal(t, ollamaBaseURL, result.client.BaseURL)
 	})
 }
 
@@ -37,7 +37,7 @@ func TestOllamaChat(t *testing.T) {
 			writeJSON(t, w, `{"message":{"role":"assistant","content":"ok"},"done":true}`)
 		})
 		// when
-		_, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodPost, gotMethod)
@@ -62,7 +62,7 @@ func TestOllamaChat(t *testing.T) {
 		o, err := newOllama(Config{Model: "llama3.2", BaseURL: server.URL, MaxTokens: 256})
 		require.NoError(t, err)
 		// when
-		_, err = o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err = o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		var sent ollamaChatRequest
@@ -79,7 +79,7 @@ func TestOllamaChat(t *testing.T) {
 			writeJSON(t, w, `{"message":{"role":"assistant","content":"ok"},"done":true}`)
 		})
 		// when
-		_, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.NotContains(t, string(gotBody), "options")
@@ -93,10 +93,10 @@ func TestOllamaChat(t *testing.T) {
 			writeJSON(t, w, `{"message":{"role":"assistant","content":"ok"},"done":true}`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOllama(Config{Model: "llama3.2", BaseURL: server.URL, Effort: EffortMax})
+		o, err := newOllama(Config{Model: "llama3.2", BaseURL: server.URL})
 		require.NoError(t, err)
 		// when
-		_, err = o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err = o.chat(t.Context(), "llama3.2", EffortMax, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		var sent ollamaChatRequest
@@ -114,7 +114,7 @@ func TestOllamaChat(t *testing.T) {
 			}`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "Hello there", result.Content)
@@ -130,7 +130,7 @@ func TestOllamaChat(t *testing.T) {
 `)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "Hello there", result.Content)
@@ -147,7 +147,7 @@ func TestOllamaChat(t *testing.T) {
 		})
 		expected := Stats{PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CacheReadTokens: 6}
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result.Stats)
@@ -162,7 +162,7 @@ func TestOllamaChat(t *testing.T) {
 `)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "weather?"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "weather?"}}, nil)
 		// then
 		require.NoError(t, err)
 		expected := []ToolCall{
@@ -180,7 +180,7 @@ func TestOllamaChat(t *testing.T) {
 `)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "model runner has unexpectedly stopped")
@@ -193,7 +193,7 @@ func TestOllamaChat(t *testing.T) {
 `)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "stream ended before done")
@@ -207,7 +207,7 @@ not json
 `)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "ollama: reading stream")
@@ -219,7 +219,7 @@ not json
 			writeJSON(t, w, `{"error":"model is required"}`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "model is required")
@@ -232,7 +232,7 @@ not json
 			_, _ = io.WriteString(w, `{"error":"bad request"}`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "bad request")
@@ -249,7 +249,7 @@ not json
 			writeJSON(t, w, `{"message":{"role":"assistant","content":"ok"},"done":true}`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "ok", result.Content)
@@ -269,7 +269,7 @@ func TestOllamaModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "llama3.2")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "/api/show", gotPath)
@@ -287,7 +287,7 @@ func TestOllamaModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"model_info":{"general.architecture":"llama","llama.context_length":8192},"capabilities":["completion","tools","thinking","vision"]}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "llama3.2")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result.Capabilities)
@@ -300,7 +300,7 @@ func TestOllamaModelInfo(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":"model not found"}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "llama3.2")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrModelNotFound)
@@ -313,7 +313,7 @@ func TestOllamaModelInfo(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":"bad request"}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "llama3.2")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "bad request")
@@ -325,39 +325,10 @@ func TestOllamaModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"error":"something went wrong"}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "llama3.2")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "something went wrong")
-	})
-}
-
-func TestOllamaChangeModel(t *testing.T) {
-	t.Run("switches to the model and returns its info", func(t *testing.T) {
-		// given
-		expected := &ModelInfo{Provider: ProviderOllama, Name: "qwen3", ContextSize: 4096}
-		o := newTestOllama(t, func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(t, w, `{"model_info":{"general.architecture":"qwen3","qwen3.context_length":4096}}`)
-		})
-		// when
-		result, err := o.changeModel(t.Context(), "qwen3")
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, expected, result)
-		assert.Equal(t, "qwen3", o.currentModel())
-	})
-
-	t.Run("keeps the old model when the new model's info cannot be fetched", func(t *testing.T) {
-		// given
-		o := newTestOllama(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-		})
-		// when
-		result, err := o.changeModel(t.Context(), "qwen3")
-		// then
-		assert.Nil(t, result)
-		assert.ErrorIs(t, err, ErrModelNotFound)
-		assert.Equal(t, "llama3.2", o.currentModel())
 	})
 }
 

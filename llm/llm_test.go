@@ -146,7 +146,7 @@ func TestLLMChat(t *testing.T) {
 		// given
 		expectedErr := errors.New("boom")
 		llm := &LLM{provider: fakeProvider{
-			chatFunc: func(context.Context, []Message, []Tool) (*AssistantMessage, error) {
+			chatFunc: func(context.Context, string, Effort, []Message, []Tool) (*AssistantMessage, error) {
 				return nil, expectedErr
 			},
 		}}
@@ -156,13 +156,37 @@ func TestLLMChat(t *testing.T) {
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, expectedErr)
 	})
+
+	t.Run("sends the current model and effort to the provider", func(t *testing.T) {
+		// given
+		var (
+			gotModel  string
+			gotEffort Effort
+		)
+		llm := &LLM{
+			effort:    EffortMax,
+			modelInfo: ModelInfo{Name: "m1"},
+			provider: fakeProvider{
+				chatFunc: func(_ context.Context, model string, effort Effort, _ []Message, _ []Tool) (*AssistantMessage, error) {
+					gotModel, gotEffort = model, effort
+					return &AssistantMessage{}, nil
+				},
+			},
+		}
+		// when
+		_, err := llm.Chat(t.Context(), nil, nil)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "m1", gotModel)
+		assert.Equal(t, EffortMax, gotEffort)
+	})
 }
 
 func TestLLMModelInfo(t *testing.T) {
 	t.Run("returns the info fetched when the client was created", func(t *testing.T) {
 		// given
 		expected := &ModelInfo{Provider: ProviderOllama, Name: "m1", ContextSize: 1000, Capabilities: Capabilities{Tools: true}}
-		llm := &LLM{modelInfo: &ModelInfo{Provider: ProviderOllama, Name: "m1", ContextSize: 1000, Capabilities: Capabilities{Tools: true}}}
+		llm := &LLM{modelInfo: ModelInfo{Provider: ProviderOllama, Name: "m1", ContextSize: 1000, Capabilities: Capabilities{Tools: true}}}
 		// when
 		result := llm.ModelInfo()
 		// then
@@ -172,7 +196,7 @@ func TestLLMModelInfo(t *testing.T) {
 	t.Run("returns a copy that callers cannot use to change the stored info", func(t *testing.T) {
 		// given
 		expected := &ModelInfo{Name: "m1", ContextSize: 1000}
-		llm := &LLM{modelInfo: &ModelInfo{Name: "m1", ContextSize: 1000}}
+		llm := &LLM{modelInfo: ModelInfo{Name: "m1", ContextSize: 1000}}
 		llm.ModelInfo().ContextSize = 1
 		// when
 		result := llm.ModelInfo()
@@ -182,11 +206,9 @@ func TestLLMModelInfo(t *testing.T) {
 }
 
 func TestLLMCurrentModel(t *testing.T) {
-	t.Run("delegates to the provider", func(t *testing.T) {
+	t.Run("returns the name of the current model", func(t *testing.T) {
 		// given
-		llm := &LLM{provider: fakeProvider{
-			currentModelFunc: func() string { return "m1" },
-		}}
+		llm := &LLM{modelInfo: ModelInfo{Name: "m1"}}
 		// when
 		result := llm.CurrentModel()
 		// then
@@ -198,7 +220,7 @@ func TestLLMAvailableModels(t *testing.T) {
 	t.Run("returns the configured model list", func(t *testing.T) {
 		// given
 		expected := []string{"m1", "m2"}
-		llm := &LLM{config: Config{Models: expected}}
+		llm := &LLM{models: expected}
 		// when
 		result := llm.AvailableModels()
 		// then
@@ -227,10 +249,10 @@ func TestLLMChangeModel(t *testing.T) {
 		var changed string
 		expected := &ModelInfo{Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Images: true}}
 		llm := &LLM{
-			config:    Config{Models: []string{"m1", "m2"}},
-			modelInfo: &ModelInfo{Name: "m1", ContextSize: 1000},
+			models:    []string{"m1", "m2"},
+			modelInfo: ModelInfo{Name: "m1", ContextSize: 1000},
 			provider: fakeProvider{
-				changeModelFunc: func(_ context.Context, m string) (*ModelInfo, error) {
+				modelInfoFunc: func(_ context.Context, m string) (*ModelInfo, error) {
 					changed = m
 					return &ModelInfo{Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Images: true}}, nil
 				},
@@ -250,10 +272,10 @@ func TestLLMChangeModel(t *testing.T) {
 		expectedErr := errors.New("boom")
 		expected := &ModelInfo{Name: "m1", ContextSize: 1000}
 		llm := &LLM{
-			config:    Config{Models: []string{"m1", "m2"}},
-			modelInfo: &ModelInfo{Name: "m1", ContextSize: 1000},
+			models:    []string{"m1", "m2"},
+			modelInfo: ModelInfo{Name: "m1", ContextSize: 1000},
 			provider: fakeProvider{
-				changeModelFunc: func(context.Context, string) (*ModelInfo, error) {
+				modelInfoFunc: func(context.Context, string) (*ModelInfo, error) {
 					return nil, expectedErr
 				},
 			},
@@ -268,7 +290,7 @@ func TestLLMChangeModel(t *testing.T) {
 
 	t.Run("returns ErrMissingModel when model is empty", func(t *testing.T) {
 		// given
-		llm := &LLM{config: Config{Models: []string{"m1"}}}
+		llm := &LLM{models: []string{"m1"}}
 		// when
 		result, err := llm.ChangeModel(t.Context(), "")
 		// then
@@ -278,7 +300,7 @@ func TestLLMChangeModel(t *testing.T) {
 
 	t.Run("returns ErrModelNotFound when model is not in the configured list", func(t *testing.T) {
 		// given
-		llm := &LLM{config: Config{Models: []string{"m1"}}}
+		llm := &LLM{models: []string{"m1"}}
 		// when
 		result, err := llm.ChangeModel(t.Context(), "m2")
 		// then
@@ -288,92 +310,48 @@ func TestLLMChangeModel(t *testing.T) {
 }
 
 func TestLLMChangeEffort(t *testing.T) {
-	t.Run("sets the effort via the provider", func(t *testing.T) {
+	t.Run("sets the effort for later requests", func(t *testing.T) {
 		// given
-		var changed Effort
-		llm := &LLM{
-			provider: fakeProvider{
-				changeEffortFunc: func(e Effort) { changed = e },
-			},
-		}
+		llm := &LLM{effort: EffortOff}
 		// when
 		err := llm.ChangeEffort(EffortMax)
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, EffortMax, changed)
+		assert.Equal(t, EffortMax, llm.Effort())
 	})
 
 	t.Run("treats an empty effort as EffortOff", func(t *testing.T) {
 		// given
-		var changed Effort
-		llm := &LLM{
-			provider: fakeProvider{
-				changeEffortFunc: func(e Effort) { changed = e },
-			},
-		}
+		llm := &LLM{effort: EffortMax}
 		// when
 		err := llm.ChangeEffort("")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, EffortOff, changed)
+		assert.Equal(t, EffortOff, llm.Effort())
 	})
 
 	t.Run("returns ErrInvalidEffort and leaves the effort alone", func(t *testing.T) {
 		// given
-		called := false
-		llm := &LLM{
-			provider: fakeProvider{
-				changeEffortFunc: func(Effort) { called = true },
-			},
-		}
+		llm := &LLM{effort: EffortLow}
 		// when
 		err := llm.ChangeEffort(Effort("bogus"))
 		// then
 		assert.ErrorIs(t, err, ErrInvalidEffort)
-		assert.False(t, called)
+		assert.Equal(t, EffortLow, llm.Effort())
 	})
 }
 
 type fakeProvider struct {
-	chatFunc         func(context.Context, []Message, []Tool) (*AssistantMessage, error)
-	modelInfoFunc    func(context.Context) (*ModelInfo, error)
-	changeModelFunc  func(context.Context, string) (*ModelInfo, error)
-	currentModelFunc func() string
-	effortFunc       func() Effort
-	changeEffortFunc func(Effort)
+	chatFunc      func(context.Context, string, Effort, []Message, []Tool) (*AssistantMessage, error)
+	modelInfoFunc func(context.Context, string) (*ModelInfo, error)
 }
 
-func (f fakeProvider) chat(ctx context.Context, messages []Message, tools []Tool) (*AssistantMessage, error) {
-	return f.chatFunc(ctx, messages, tools)
+func (f fakeProvider) chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {
+	return f.chatFunc(ctx, model, effort, messages, tools)
 }
 
-func (f fakeProvider) modelInfo(ctx context.Context) (*ModelInfo, error) {
-	return f.modelInfoFunc(ctx)
-}
-
-func (f fakeProvider) changeModel(ctx context.Context, model string) (*ModelInfo, error) {
-	return f.changeModelFunc(ctx, model)
-}
-
-func (f fakeProvider) currentModel() string {
-	if f.currentModelFunc == nil {
-		return ""
-	}
-	return f.currentModelFunc()
-}
-
-func (f fakeProvider) effort() Effort {
-	if f.effortFunc == nil {
-		return EffortOff
-	}
-	return f.effortFunc()
-}
-
-func (f fakeProvider) changeEffort(e Effort) {
-	if f.changeEffortFunc == nil {
-		return
-	}
-	f.changeEffortFunc(e)
+func (f fakeProvider) modelInfo(ctx context.Context, model string) (*ModelInfo, error) {
+	return f.modelInfoFunc(ctx, model)
 }
 
 func newModelInfoServer(t testing.TB, body string) string {

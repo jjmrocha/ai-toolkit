@@ -25,7 +25,7 @@ func TestNewAnthropic(t *testing.T) {
 		result, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8"})
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, anthropicBaseURL, result.config.BaseURL)
+		assert.Equal(t, anthropicBaseURL, result.client.BaseURL)
 	})
 
 	t.Run("keeps the configured max tokens", func(t *testing.T) {
@@ -33,7 +33,7 @@ func TestNewAnthropic(t *testing.T) {
 		result, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8", MaxTokens: 1024})
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, 1024, result.config.MaxTokens)
+		assert.Equal(t, 1024, result.maxTokens)
 	})
 }
 
@@ -58,7 +58,7 @@ func TestAnthropicChat(t *testing.T) {
 		messages := []Message{SystemMessage{Content: "Be brief"}, UserMessage{Content: "Hi"}}
 		tools := []Tool{{Name: "get_weather", Description: "Get the weather", Schema: map[string]any{"type": "object"}}}
 		// when
-		_, err := a.chat(t.Context(), messages, tools)
+		_, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, messages, tools)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodPost, gotMethod)
@@ -70,7 +70,7 @@ func TestAnthropicChat(t *testing.T) {
 		require.NoError(t, json.Unmarshal(gotBody, &sent))
 		assert.Equal(t, "claude-opus-4-8", sent.Model)
 		assert.True(t, sent.Stream)
-		assert.Equal(t, defaultMaxTokens, sent.MaxTokens)
+		assert.Equal(t, anthropicDefaultMaxTokens, sent.MaxTokens)
 		require.Len(t, sent.System, 1)
 		assert.Equal(t, "Be brief", sent.System[0].Text)
 		require.Len(t, sent.Messages, 1)
@@ -89,7 +89,7 @@ func TestAnthropicChat(t *testing.T) {
 			writeSSE(t, w, anthropicTextStream("ok")...)
 		})
 		// when
-		_, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.NotContains(t, string(gotBody), "tools")
@@ -104,7 +104,7 @@ func TestAnthropicChat(t *testing.T) {
 		})
 		expected := &anthropicCacheControl{Type: "ephemeral"}
 		// when
-		_, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		var sent anthropicChatRequest
@@ -127,7 +127,7 @@ func TestAnthropicChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -154,7 +154,7 @@ func TestAnthropicChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "weather?"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "weather?"}}, nil)
 		// then
 		require.NoError(t, err)
 		expected := []ToolCall{
@@ -184,7 +184,7 @@ func TestAnthropicChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "Done", result.Content)
@@ -218,10 +218,10 @@ func TestAnthropicChat(t *testing.T) {
 			gotBody, _ = io.ReadAll(r.Body)
 			writeSSE(t, w, anthropicTextStream("ok")...)
 		})
-		first, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		first, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		require.NoError(t, err)
 		// when
-		_, err = a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}, *first, UserMessage{Content: "Again"}}, nil)
+		_, err = a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}, *first, UserMessage{Content: "Again"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, string(gotBody), `{"type":"thinking","thinking":"","signature":"sig-123"}`)
@@ -237,7 +237,7 @@ func TestAnthropicChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "content block index")
@@ -252,7 +252,7 @@ func TestAnthropicChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "Overloaded")
@@ -267,7 +267,7 @@ func TestAnthropicChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "stream ended before done")
@@ -280,7 +280,7 @@ func TestAnthropicChat(t *testing.T) {
 			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"model not found"}}`)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "model not found")
@@ -297,7 +297,7 @@ func TestAnthropicChat(t *testing.T) {
 			writeSSE(t, w, anthropicTextStream("ok")...)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -311,7 +311,7 @@ func TestAnthropicChat(t *testing.T) {
 			writeSSE(t, w, `{"type":`)
 		})
 		// when
-		result, err := a.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := a.chat(t.Context(), "claude-opus-4-8", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "anthropic: reading stream")
@@ -335,7 +335,7 @@ func TestAnthropicModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"id":"claude-opus-4-8","display_name":"Claude Opus 4.8","max_input_tokens":1000000}`)
 		})
 		// when
-		_, err := a.modelInfo(t.Context())
+		_, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodGet, gotMethod)
@@ -350,7 +350,7 @@ func TestAnthropicModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"id":"claude-opus-4-8","display_name":"Claude Opus 4.8","max_input_tokens":1000000}`)
 		})
 		// when
-		result, err := a.modelInfo(t.Context())
+		result, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, &ModelInfo{Provider: ProviderAnthropic, Name: "claude-opus-4-8", ContextSize: 1000000, Capabilities: Capabilities{Tools: true}}, result)
@@ -363,7 +363,7 @@ func TestAnthropicModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"id":"claude-opus-4-8","max_input_tokens":1000000,"capabilities":{"thinking":{"supported":true},"image_input":{"supported":true}}}`)
 		})
 		// when
-		result, err := a.modelInfo(t.Context())
+		result, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result.Capabilities)
@@ -376,7 +376,7 @@ func TestAnthropicModelInfo(t *testing.T) {
 			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"not_found_error","message":"model not found"}}`)
 		})
 		// when
-		result, err := a.modelInfo(t.Context())
+		result, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrModelNotFound)
@@ -389,7 +389,7 @@ func TestAnthropicModelInfo(t *testing.T) {
 			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid api key"}}`)
 		})
 		// when
-		result, err := a.modelInfo(t.Context())
+		result, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "invalid api key")
@@ -401,42 +401,10 @@ func TestAnthropicModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"id":`)
 		})
 		// when
-		result, err := a.modelInfo(t.Context())
+		result, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		assert.Nil(t, result)
 		assert.Error(t, err)
-	})
-}
-
-func TestAnthropicChangeModel(t *testing.T) {
-	t.Run("switches to the model and returns its info", func(t *testing.T) {
-		// given
-		var gotPath string
-		expected := &ModelInfo{Provider: ProviderAnthropic, Name: "claude-haiku-4-5", ContextSize: 200000, Capabilities: Capabilities{Tools: true}}
-		a := newTestAnthropic(t, func(w http.ResponseWriter, r *http.Request) {
-			gotPath = r.URL.Path
-			writeJSON(t, w, `{"id":"claude-haiku-4-5","max_input_tokens":200000}`)
-		})
-		// when
-		result, err := a.changeModel(t.Context(), "claude-haiku-4-5")
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, expected, result)
-		assert.Equal(t, "/models/claude-haiku-4-5", gotPath)
-		assert.Equal(t, "claude-haiku-4-5", a.currentModel())
-	})
-
-	t.Run("keeps the old model when the new model's info cannot be fetched", func(t *testing.T) {
-		// given
-		a := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-		})
-		// when
-		result, err := a.changeModel(t.Context(), "claude-haiku-4-5")
-		// then
-		assert.Nil(t, result)
-		assert.ErrorIs(t, err, ErrModelNotFound)
-		assert.Equal(t, "claude-opus-4-8", a.currentModel())
 	})
 }
 
@@ -445,7 +413,7 @@ func newTestAnthropic(t testing.TB, handler http.HandlerFunc) *anthropic {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	a, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8", BaseURL: server.URL, Effort: EffortOff})
+	a, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8", BaseURL: server.URL})
 	if err != nil {
 		t.Fatalf("newAnthropic: unexpected error: %v", err)
 	}

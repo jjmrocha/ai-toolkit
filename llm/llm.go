@@ -9,10 +9,11 @@ import (
 // LLM is a client for one model on one provider. Create one with [New]. It is
 // safe for concurrent use.
 type LLM struct {
-	config    Config
 	provider  llmProvider
+	models    []string
 	mu        sync.RWMutex
-	modelInfo *ModelInfo
+	effort    Effort
+	modelInfo ModelInfo
 }
 
 // New creates an [LLM] for the provider named in cfg. It returns
@@ -31,68 +32,44 @@ func New(ctx context.Context, cfg Config) (*LLM, error) {
 		return nil, ErrMissingModel
 	}
 
-	if cfg.Effort == "" {
-		cfg.Effort = EffortOff
-	}
-
-	if !cfg.Effort.valid() {
-		return nil, ErrInvalidEffort
-	}
-
-	cfg.Models = slices.Clone(cfg.Models)
-	if !slices.Contains(cfg.Models, cfg.Model) {
-		cfg.Models = append([]string{cfg.Model}, cfg.Models...)
-	}
-
-	var provider llmProvider
-
-	switch cfg.Provider {
-	case ProviderOpenRouter:
-		p, err := newOpenRouter(cfg)
-		if err != nil {
-			return nil, err
-		}
-
-		provider = p
-	case ProviderOllama:
-		p, err := newOllama(cfg)
-		if err != nil {
-			return nil, err
-		}
-
-		provider = p
-	case ProviderAnthropic:
-		p, err := newAnthropic(cfg)
-		if err != nil {
-			return nil, err
-		}
-
-		provider = p
-	default:
-		return nil, ErrUnsupportedProvider
-	}
-
-	llm := &LLM{
-		config:   cfg,
-		provider: provider,
-	}
-
-	info, err := llm.provider.modelInfo(ctx)
+	effort, err := cfg.Effort.validated()
 	if err != nil {
 		return nil, err
 	}
 
-	llm.modelInfo = info
+	provider, err := newProvider(cfg)
+	if err != nil {
+		return nil, err
+	}
 
-	return llm, nil
+	info, err := provider.modelInfo(ctx, cfg.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	return &LLM{
+		provider:  provider,
+		models:    availableModels(cfg),
+		effort:    effort,
+		modelInfo: *info,
+	}, nil
+}
+
+func availableModels(cfg Config) []string {
+	if slices.Contains(cfg.Models, cfg.Model) {
+		return slices.Clone(cfg.Models)
+	}
+
+	return append([]string{cfg.Model}, cfg.Models...)
 }
 
 // Chat sends messages to the model, offering it tools, and returns its reply.
 func (l *LLM) Chat(ctx context.Context, messages []Message, tools []Tool) (*AssistantMessage, error) {
 	l.mu.RLock()
-	defer l.mu.RUnlock()
+	model, effort := l.modelInfo.Name, l.effort
+	l.mu.RUnlock()
 
-	return l.provider.chat(ctx, messages, tools)
+	return l.provider.chat(ctx, model, effort, messages, tools)
 }
 
 // ModelInfo returns the provider, id, context window and [Capabilities] of the
@@ -102,12 +79,9 @@ func (l *LLM) ModelInfo() *ModelInfo {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	return &ModelInfo{
-		Provider:     l.modelInfo.Provider,
-		Name:         l.modelInfo.Name,
-		ContextSize:  l.modelInfo.ContextSize,
-		Capabilities: l.modelInfo.Capabilities,
-	}
+	info := l.modelInfo
+
+	return &info
 }
 
 // CurrentModel returns the model the client uses now.
@@ -115,46 +89,41 @@ func (l *LLM) CurrentModel() string {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	return l.provider.currentModel()
+	return l.modelInfo.Name
 }
 
 // AvailableModels returns the models the client can switch between:
 // Config.Models plus Config.Model, which is always included.
 func (l *LLM) AvailableModels() []string {
-	return slices.Clone(l.config.Models)
+	return slices.Clone(l.models)
 }
 
 // ChangeModel switches the client to model, which must be in
 // [LLM.AvailableModels]. It returns [ErrMissingModel] when model is empty and
 // [ErrModelNotFound] when it is not available. It asks the provider for the new
 // model's info, using ctx, and returns it. When that fails, it returns the
-// provider's error and keeps the current model. It waits for requests in
-// flight to end, and the client's other methods wait with it.
+// provider's error and keeps the current model. Requests already in flight
+// finish with the model they started with.
 func (l *LLM) ChangeModel(ctx context.Context, model string) (*ModelInfo, error) {
 	if model == "" {
 		return nil, ErrMissingModel
 	}
 
-	if !slices.Contains(l.config.Models, model) {
+	if !slices.Contains(l.models, model) {
 		return nil, ErrModelNotFound
+	}
+
+	info, err := l.provider.modelInfo(ctx, model)
+	if err != nil {
+		return nil, err
 	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	info, err := l.provider.changeModel(ctx, model)
-	if err != nil {
-		return nil, err
-	}
+	l.modelInfo = *info
 
-	l.modelInfo = info
-
-	return &ModelInfo{
-		Provider:     info.Provider,
-		Name:         info.Name,
-		ContextSize:  info.ContextSize,
-		Capabilities: info.Capabilities,
-	}, nil
+	return info, nil
 }
 
 // Effort returns the reasoning effort the client applies to requests.
@@ -162,26 +131,23 @@ func (l *LLM) Effort() Effort {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	return l.provider.effort()
+	return l.effort
 }
 
 // ChangeEffort sets the reasoning effort for later requests. An empty e means
 // [EffortOff], as in [New]. It returns [ErrInvalidEffort], changing nothing,
-// when e is not a known [Effort]. It waits for requests in flight to end, and
-// the client's other methods wait with it.
+// when e is not a known [Effort]. Requests already in flight finish with the
+// effort they started with.
 func (l *LLM) ChangeEffort(e Effort) error {
-	if e == "" {
-		e = EffortOff
-	}
-
-	if !e.valid() {
-		return ErrInvalidEffort
+	effort, err := e.validated()
+	if err != nil {
+		return err
 	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	l.provider.changeEffort(e)
+	l.effort = effort
 
 	return nil
 }

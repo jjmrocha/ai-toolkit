@@ -31,28 +31,16 @@ func toORMessages(messages []Message) ([]orMessage, error) {
 			convertedMessages = append(convertedMessages, orMsg)
 		case AssistantRole:
 			msg := messageValue[AssistantMessage](m)
+			toolCalls, err := toORToolCalls(msg.ToolCalls)
+			if err != nil {
+				return nil, err
+			}
+
 			orMsg := orMessage{
-				Role:    string(AssistantRole),
-				Content: msg.Content,
+				Role:      string(AssistantRole),
+				Content:   msg.Content,
+				ToolCalls: toolCalls,
 			}
-
-			for _, call := range msg.ToolCalls {
-				args, err := json.Marshal(call.Arguments)
-				if err != nil {
-					return nil, fmt.Errorf("openrouter: encoding tool call arguments: %w", err)
-				}
-
-				toolCall := orToolCall{
-					ID:   call.ID,
-					Type: typeFunction,
-					Function: orToolCallFunction{
-						Name:      call.Name,
-						Arguments: string(args),
-					},
-				}
-				orMsg.ToolCalls = append(orMsg.ToolCalls, toolCall)
-			}
-
 			convertedMessages = append(convertedMessages, orMsg)
 		case ToolRole:
 			msg := messageValue[ToolMessage](m)
@@ -66,6 +54,29 @@ func toORMessages(messages []Message) ([]orMessage, error) {
 	}
 
 	return convertedMessages, nil
+}
+
+func toORToolCalls(calls []ToolCall) ([]orToolCall, error) {
+	var toolCalls []orToolCall
+
+	for _, call := range calls {
+		args, err := json.Marshal(call.Arguments)
+		if err != nil {
+			return nil, fmt.Errorf("openrouter: encoding tool call arguments: %w", err)
+		}
+
+		toolCall := orToolCall{
+			ID:   call.ID,
+			Type: typeFunction,
+			Function: orToolCallFunction{
+				Name:      call.Name,
+				Arguments: string(args),
+			},
+		}
+		toolCalls = append(toolCalls, toolCall)
+	}
+
+	return toolCalls, nil
 }
 
 func toORReasoning(e Effort) *orReasoning {
@@ -94,22 +105,20 @@ func toORTools(tools []Tool) []orTool {
 	})
 }
 
-func fromORToAssistantMessage(resp orChatResponse) (*AssistantMessage, error) {
-	choice := resp.Choices[0].Message
-
+func fromORToAssistantMessage(stream *orStream) (*AssistantMessage, error) {
 	result := AssistantMessage{
-		Content:    choice.Content,
-		StopReason: resp.Choices[0].FinishReason,
+		Content:    stream.content.String(),
+		StopReason: stream.finishReason,
 		Stats: Stats{
-			PromptTokens:     resp.Usage.PromptTokens,
-			OutputTokens:     resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-			CacheWriteTokens: resp.Usage.PromptTokensDetails.CacheWriteTokens,
-			CacheReadTokens:  resp.Usage.PromptTokensDetails.CachedTokens,
+			PromptTokens:     stream.usage.PromptTokens,
+			OutputTokens:     stream.usage.CompletionTokens,
+			TotalTokens:      stream.usage.TotalTokens,
+			CacheWriteTokens: stream.usage.PromptTokensDetails.CacheWriteTokens,
+			CacheReadTokens:  stream.usage.PromptTokensDetails.CachedTokens,
 		},
 	}
 
-	for _, call := range choice.ToolCalls {
+	for _, call := range stream.toolCalls {
 		var args map[string]any
 
 		if call.Function.Arguments != "" {

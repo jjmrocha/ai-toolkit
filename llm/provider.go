@@ -15,10 +15,19 @@ const (
 )
 
 type llmProvider interface {
-	chat(context.Context, []Message, []Tool) (*AssistantMessage, error)
-	modelInfo(context.Context) (*ModelInfo, error)
-	changeModel(ctx context.Context, model string) (*ModelInfo, error)
-	currentModel() string
-	effort() Effort
-	changeEffort(e Effort)
+	chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error)
+	modelInfo(ctx context.Context, model string) (*ModelInfo, error)
+}
+
+func newProvider(cfg Config) (llmProvider, error) {
+	switch cfg.Provider {
+	case ProviderOpenRouter:
+		return newOpenRouter(cfg)
+	case ProviderOllama:
+		return newOllama(cfg)
+	case ProviderAnthropic:
+		return newAnthropic(cfg)
+	default:
+		return nil, ErrUnsupportedProvider
+	}
 }

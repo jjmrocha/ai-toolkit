@@ -12,7 +12,11 @@ const (
 	typeToolUse = "tool_use"
 )
 
-func toAnthropicSystem(messages []Message) string {
+var cacheEphemeral = &anthropicCacheControl{Type: "ephemeral"}
+
+var thinkingAdaptive = &anthropicThinking{Type: "adaptive"}
+
+func toAnthropicSystemBlocks(messages []Message) []anthropicSystemBlock {
 	var parts []string
 
 	for _, m := range messages {
@@ -21,15 +25,7 @@ func toAnthropicSystem(messages []Message) string {
 		}
 	}
 
-	return strings.Join(parts, "\n\n")
-}
-
-var cacheEphemeral = &anthropicCacheControl{Type: "ephemeral"}
-
-var thinkingAdaptive = &anthropicThinking{Type: "adaptive"}
-
-func toAnthropicSystemBlocks(messages []Message) []anthropicSystemBlock {
-	text := toAnthropicSystem(messages)
+	text := strings.Join(parts, "\n\n")
 	if text == "" {
 		return nil
 	}
@@ -111,12 +107,7 @@ var anthropicEffortLevels = map[Effort]string{
 }
 
 func toAnthropicOutputConfig(e Effort) *anthropicOutputConfig {
-	level := anthropicEffortLevels[e]
-	if level == "" {
-		return nil
-	}
-
-	return &anthropicOutputConfig{Effort: level}
+	return &anthropicOutputConfig{Effort: anthropicEffortLevels[e]}
 }
 
 func toAnthropicTools(tools []Tool) []anthropicTool {

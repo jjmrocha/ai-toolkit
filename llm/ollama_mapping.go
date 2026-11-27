@@ -29,20 +29,10 @@ func toOllamaMessages(messages []Message) []ollamaMessage {
 		case AssistantRole:
 			msg := messageValue[AssistantMessage](m)
 			ollamaMsg := ollamaMessage{
-				Role:    string(AssistantRole),
-				Content: msg.Content,
+				Role:      string(AssistantRole),
+				Content:   msg.Content,
+				ToolCalls: fn.Map(msg.ToolCalls, toOllamaToolCall),
 			}
-
-			for _, call := range msg.ToolCalls {
-				toolCall := ollamaToolCall{
-					Function: ollamaToolCallFunction{
-						Name:      call.Name,
-						Arguments: call.Arguments,
-					},
-				}
-				ollamaMsg.ToolCalls = append(ollamaMsg.ToolCalls, toolCall)
-			}
-
 			convertedMessages = append(convertedMessages, ollamaMsg)
 		case ToolRole:
 			msg := messageValue[ToolMessage](m)
@@ -56,6 +46,15 @@ func toOllamaMessages(messages []Message) []ollamaMessage {
 	}
 
 	return convertedMessages
+}
+
+func toOllamaToolCall(call ToolCall) ollamaToolCall {
+	return ollamaToolCall{
+		Function: ollamaToolCallFunction{
+			Name:      call.Name,
+			Arguments: call.Arguments,
+		},
+	}
 }
 
 func toOllamaThink(e Effort) any {
@@ -84,8 +83,9 @@ func toOllamaTools(tools []Tool) []ollamaTool {
 }
 
 func fromOllamaToAssistantMessage(resp ollamaChatResponse) *AssistantMessage {
-	result := AssistantMessage{
+	return &AssistantMessage{
 		Content:    resp.Message.Content,
+		ToolCalls:  fn.Map(resp.Message.ToolCalls, fromOllamaToolCall),
 		StopReason: resp.DoneReason,
 		Stats: Stats{
 			PromptTokens:    resp.PromptEvalCount,
@@ -94,16 +94,13 @@ func fromOllamaToAssistantMessage(resp ollamaChatResponse) *AssistantMessage {
 			CacheReadTokens: resp.PromptEvalCachedCount,
 		},
 	}
+}
 
-	for _, call := range resp.Message.ToolCalls {
-		toolCall := ToolCall{
-			Name:      call.Function.Name,
-			Arguments: call.Function.Arguments,
-		}
-		result.ToolCalls = append(result.ToolCalls, toolCall)
+func fromOllamaToolCall(call ollamaToolCall) ToolCall {
+	return ToolCall{
+		Name:      call.Function.Name,
+		Arguments: call.Function.Arguments,
 	}
-
-	return &result
 }
 
 func fromOllamaToModelInfo(resp ollamaShowResponse, model string) (*ModelInfo, error) {

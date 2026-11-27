@@ -48,21 +48,6 @@ type orToolFunction struct {
 	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
-type orChatResponse struct {
-	Choices []orChoice `json:"choices"`
-	Usage   orUsage    `json:"usage"`
-}
-
-type orChoice struct {
-	Message      orResponseMessage `json:"message"`
-	FinishReason string            `json:"finish_reason"`
-}
-
-type orResponseMessage struct {
-	Content   string       `json:"content"`
-	ToolCalls []orToolCall `json:"tool_calls"`
-}
-
 type orUsage struct {
 	PromptTokens        int                   `json:"prompt_tokens"`
 	CompletionTokens    int                   `json:"completion_tokens"`

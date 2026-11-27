@@ -177,18 +177,16 @@ func TestToORTools(t *testing.T) {
 func TestFromORToAssistantMessage(t *testing.T) {
 	t.Run("maps content and usage stats", func(t *testing.T) {
 		// given
-		resp := orChatResponse{
-			Choices: []orChoice{{Message: orResponseMessage{Content: "Hello there"}}},
-			Usage: orUsage{
-				PromptTokens:        10,
-				CompletionTokens:    5,
-				TotalTokens:         15,
-				PromptTokensDetails: orPromptTokensDetails{CachedTokens: 6, CacheWriteTokens: 3},
-			},
-		}
+		stream := &orStream{usage: orUsage{
+			PromptTokens:        10,
+			CompletionTokens:    5,
+			TotalTokens:         15,
+			PromptTokensDetails: orPromptTokensDetails{CachedTokens: 6, CacheWriteTokens: 3},
+		}}
+		stream.content.WriteString("Hello there")
 		expected := Stats{PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CacheReadTokens: 6, CacheWriteTokens: 3}
 		// when
-		result, err := fromORToAssistantMessage(resp)
+		result, err := fromORToAssistantMessage(stream)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "Hello there", result.Content)
@@ -197,9 +195,9 @@ func TestFromORToAssistantMessage(t *testing.T) {
 
 	t.Run("maps the finish reason", func(t *testing.T) {
 		// given
-		resp := orChatResponse{Choices: []orChoice{{FinishReason: "length", Message: orResponseMessage{Content: "x"}}}}
+		stream := &orStream{finishReason: "length"}
 		// when
-		result, err := fromORToAssistantMessage(resp)
+		result, err := fromORToAssistantMessage(stream)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "length", result.StopReason)
@@ -207,12 +205,12 @@ func TestFromORToAssistantMessage(t *testing.T) {
 
 	t.Run("decodes tool call arguments from a JSON string", func(t *testing.T) {
 		// given
-		resp := orChatResponse{Choices: []orChoice{{Message: orResponseMessage{ToolCalls: []orToolCall{{
+		stream := &orStream{toolCalls: []orToolCall{{
 			ID:       "call_1",
 			Function: orToolCallFunction{Name: "get_weather", Arguments: `{"city":"Lisbon"}`},
-		}}}}}}
+		}}}
 		// when
-		result, err := fromORToAssistantMessage(resp)
+		result, err := fromORToAssistantMessage(stream)
 		// then
 		require.NoError(t, err)
 		expected := ToolCall{ID: "call_1", Name: "get_weather", Arguments: map[string]any{"city": "Lisbon"}}
@@ -221,12 +219,12 @@ func TestFromORToAssistantMessage(t *testing.T) {
 
 	t.Run("leaves arguments nil when the tool call has none", func(t *testing.T) {
 		// given
-		resp := orChatResponse{Choices: []orChoice{{Message: orResponseMessage{ToolCalls: []orToolCall{{
+		stream := &orStream{toolCalls: []orToolCall{{
 			ID:       "call_1",
 			Function: orToolCallFunction{Name: "ping", Arguments: ""},
-		}}}}}}
+		}}}
 		// when
-		result, err := fromORToAssistantMessage(resp)
+		result, err := fromORToAssistantMessage(stream)
 		// then
 		require.NoError(t, err)
 		assert.Nil(t, result.ToolCalls[0].Arguments)
@@ -234,12 +232,12 @@ func TestFromORToAssistantMessage(t *testing.T) {
 
 	t.Run("returns an error when tool call arguments are malformed", func(t *testing.T) {
 		// given
-		resp := orChatResponse{Choices: []orChoice{{Message: orResponseMessage{ToolCalls: []orToolCall{{
+		stream := &orStream{toolCalls: []orToolCall{{
 			ID:       "call_1",
 			Function: orToolCallFunction{Name: "get_weather", Arguments: "{not json"},
-		}}}}}}
+		}}}
 		// when
-		result, err := fromORToAssistantMessage(resp)
+		result, err := fromORToAssistantMessage(stream)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "decoding tool call arguments")

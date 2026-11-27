@@ -18,12 +18,12 @@ const (
 	anthropicMessagesEndpoint = "/messages"
 	anthropicModelsEndpoint   = "/models"
 	anthropicVersion          = "2023-06-01"
-	defaultMaxTokens          = 64000
+	anthropicDefaultMaxTokens = 64000
 )
 
 type anthropic struct {
-	config Config
-	client *resty.Client
+	client    *resty.Client
+	maxTokens int
 }
 
 func newAnthropic(cfg Config) (*anthropic, error) {
@@ -36,7 +36,7 @@ func newAnthropic(cfg Config) (*anthropic, error) {
 	}
 
 	if cfg.MaxTokens == 0 {
-		cfg.MaxTokens = defaultMaxTokens
+		cfg.MaxTokens = anthropicDefaultMaxTokens
 	}
 
 	client := rest.NewClient(cfg.BaseURL).
@@ -44,20 +44,20 @@ func newAnthropic(cfg Config) (*anthropic, error) {
 		SetHeader("anthropic-version", anthropicVersion)
 
 	return &anthropic{
-		config: cfg,
-		client: client,
+		client:    client,
+		maxTokens: cfg.MaxTokens,
 	}, nil
 }
 
-func (a *anthropic) chat(ctx context.Context, messages []Message, tools []Tool) (*AssistantMessage, error) {
+func (a *anthropic) chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {
 	request := anthropicChatRequest{
-		Model:        a.config.Model,
-		MaxTokens:    a.config.MaxTokens,
+		Model:        model,
+		MaxTokens:    a.maxTokens,
 		System:       toAnthropicSystemBlocks(messages),
 		Messages:     toAnthropicMessages(messages),
 		Tools:        toAnthropicTools(tools),
 		Thinking:     thinkingAdaptive,
-		OutputConfig: toAnthropicOutputConfig(a.config.Effort),
+		OutputConfig: toAnthropicOutputConfig(effort),
 		CacheControl: cacheEphemeral,
 		Stream:       true,
 	}
@@ -208,48 +208,23 @@ func (s *anthropicStream) finishBlock(index int) error {
 	return nil
 }
 
-func (a *anthropic) modelInfo(ctx context.Context) (*ModelInfo, error) {
+func (a *anthropic) modelInfo(ctx context.Context, model string) (*ModelInfo, error) {
 	var apiResp anthropicModel
 	resp, err := a.client.R().
 		SetContext(ctx).
 		SetResult(&apiResp).
-		Get(anthropicModelsEndpoint + "/" + a.config.Model)
+		Get(anthropicModelsEndpoint + "/" + model)
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: sending request: %w", err)
 	}
 
 	if resp.StatusCode() == http.StatusNotFound {
-		return nil, fmt.Errorf("anthropic: %w: %q", ErrModelNotFound, a.config.Model)
+		return nil, fmt.Errorf("anthropic: %w: %q", ErrModelNotFound, model)
 	}
 
 	if resp.IsError() {
 		return nil, fmt.Errorf("anthropic: unexpected status %d: %s", resp.StatusCode(), resp.String())
 	}
 
-	return fromAnthropicToModelInfo(apiResp, a.config.Model)
-}
-
-func (a *anthropic) changeModel(ctx context.Context, model string) (*ModelInfo, error) {
-	oldModel := a.config.Model
-	a.config.Model = model
-
-	info, err := a.modelInfo(ctx)
-	if err != nil {
-		a.config.Model = oldModel
-		return nil, err
-	}
-
-	return info, nil
-}
-
-func (a *anthropic) currentModel() string {
-	return a.config.Model
-}
-
-func (a *anthropic) effort() Effort {
-	return a.config.Effort
-}
-
-func (a *anthropic) changeEffort(e Effort) {
-	a.config.Effort = e
+	return fromAnthropicToModelInfo(apiResp, model)
 }

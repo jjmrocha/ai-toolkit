@@ -23,8 +23,8 @@ const (
 )
 
 type openrouter struct {
-	config Config
-	client *resty.Client
+	client    *resty.Client
+	maxTokens int
 }
 
 func newOpenRouter(cfg Config) (*openrouter, error) {
@@ -40,23 +40,23 @@ func newOpenRouter(cfg Config) (*openrouter, error) {
 		SetAuthToken(cfg.APIKey)
 
 	return &openrouter{
-		config: cfg,
-		client: client,
+		client:    client,
+		maxTokens: cfg.MaxTokens,
 	}, nil
 }
 
-func (o *openrouter) chat(ctx context.Context, messages []Message, tools []Tool) (*AssistantMessage, error) {
+func (o *openrouter) chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {
 	convertedMessages, err := toORMessages(messages)
 	if err != nil {
 		return nil, err
 	}
 
 	request := orChatRequest{
-		Model:        o.config.Model,
+		Model:        model,
 		Messages:     convertedMessages,
 		Tools:        toORTools(tools),
-		MaxTokens:    o.config.MaxTokens,
-		Reasoning:    toORReasoning(o.config.Effort),
+		MaxTokens:    o.maxTokens,
+		Reasoning:    toORReasoning(effort),
 		CacheControl: orCacheEphemeral,
 		Stream:       true,
 	}
@@ -79,16 +79,7 @@ func (o *openrouter) chat(ctx context.Context, messages []Message, tools []Tool)
 		return nil, fmt.Errorf("openrouter: unexpected status %d: %s", resp.StatusCode(), message)
 	}
 
-	apiResp, err := readORStream(body)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(apiResp.Choices) == 0 {
-		return nil, errors.New("openrouter: response contained no choices")
-	}
-
-	return fromORToAssistantMessage(apiResp)
+	return readORStream(body)
 }
 
 func isORInFlightBudgetExhausted(resp *resty.Response, _ error) bool {
@@ -106,31 +97,31 @@ func isORInFlightBudgetExhausted(resp *resty.Response, _ error) bool {
 	return apiErr.Error.Metadata.Reason == openrouterInFlightBudgetExhausted
 }
 
-func readORStream(body io.Reader) (orChatResponse, error) {
+func readORStream(body io.Reader) (*AssistantMessage, error) {
 	var stream orStream
 
 	for data, err := range rest.Events(body) {
 		if err != nil {
-			return orChatResponse{}, fmt.Errorf("openrouter: reading stream: %w", err)
+			return nil, fmt.Errorf("openrouter: reading stream: %w", err)
 		}
 
 		if data == "[DONE]" {
-			return stream.response(), nil
+			return fromORToAssistantMessage(&stream)
 		}
 
 		var chunk orStreamChunk
 		err = json.Unmarshal([]byte(data), &chunk)
 		if err != nil {
-			return orChatResponse{}, fmt.Errorf("openrouter: reading stream: %w", err)
+			return nil, fmt.Errorf("openrouter: reading stream: %w", err)
 		}
 
 		err = stream.apply(chunk)
 		if err != nil {
-			return orChatResponse{}, err
+			return nil, err
 		}
 	}
 
-	return orChatResponse{}, errors.New("openrouter: stream ended before done")
+	return nil, errors.New("openrouter: stream ended before done")
 }
 
 type orStream struct {
@@ -138,18 +129,6 @@ type orStream struct {
 	toolCalls    []orToolCall
 	finishReason string
 	usage        orUsage
-	sawChoice    bool
-}
-
-func (s *orStream) response() orChatResponse {
-	if !s.sawChoice {
-		return orChatResponse{Usage: s.usage}
-	}
-
-	message := orResponseMessage{Content: s.content.String(), ToolCalls: s.toolCalls}
-	choice := orChoice{Message: message, FinishReason: s.finishReason}
-
-	return orChatResponse{Choices: []orChoice{choice}, Usage: s.usage}
 }
 
 func (s *orStream) apply(chunk orStreamChunk) error {
@@ -162,7 +141,6 @@ func (s *orStream) apply(chunk orStreamChunk) error {
 	}
 
 	for _, choice := range chunk.Choices {
-		s.sawChoice = true
 		s.content.WriteString(choice.Delta.Content)
 
 		if choice.FinishReason != "" {
@@ -210,7 +188,7 @@ func mergeORToolCalls(toolCalls []orToolCall, fragments []orStreamToolCall) ([]o
 	return toolCalls, nil
 }
 
-func (o *openrouter) modelInfo(ctx context.Context) (*ModelInfo, error) {
+func (o *openrouter) modelInfo(ctx context.Context, model string) (*ModelInfo, error) {
 	var apiResp orModelsResponse
 	resp, err := o.client.R().
 		SetContext(ctx).
@@ -224,30 +202,5 @@ func (o *openrouter) modelInfo(ctx context.Context) (*ModelInfo, error) {
 		return nil, fmt.Errorf("openrouter: unexpected status %d: %s", resp.StatusCode(), resp.String())
 	}
 
-	return fromORToModelInfo(apiResp.Data, o.config.Model)
-}
-
-func (o *openrouter) changeModel(ctx context.Context, model string) (*ModelInfo, error) {
-	oldModel := o.config.Model
-	o.config.Model = model
-
-	info, err := o.modelInfo(ctx)
-	if err != nil {
-		o.config.Model = oldModel
-		return nil, err
-	}
-
-	return info, nil
-}
-
-func (o *openrouter) currentModel() string {
-	return o.config.Model
-}
-
-func (o *openrouter) effort() Effort {
-	return o.config.Effort
-}
-
-func (o *openrouter) changeEffort(e Effort) {
-	o.config.Effort = e
+	return fromORToModelInfo(apiResp.Data, model)
 }

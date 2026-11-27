@@ -72,7 +72,7 @@ func TestToOllamaMessages(t *testing.T) {
 		expected := []ollamaMessage{
 			{Role: "system", Content: "Be brief"},
 			{Role: "user", Content: "Hi"},
-			{Role: "assistant", Content: "Hello"},
+			{Role: "assistant", Content: "Hello", ToolCalls: []ollamaToolCall{}},
 			{Role: "tool", Content: "sunny", ToolName: "get_weather"},
 		}
 		assert.Equal(t, expected, result)

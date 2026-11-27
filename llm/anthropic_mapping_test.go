@@ -8,35 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestToAnthropicSystem(t *testing.T) {
-	t.Run("returns empty when there are no system messages", func(t *testing.T) {
-		// given
-		messages := []Message{UserMessage{Content: "Hi"}}
-		// when
-		result := toAnthropicSystem(messages)
-		// then
-		assert.Empty(t, result)
-	})
-
-	t.Run("returns the single system message content", func(t *testing.T) {
-		// given
-		messages := []Message{SystemMessage{Content: "Be brief"}, UserMessage{Content: "Hi"}}
-		// when
-		result := toAnthropicSystem(messages)
-		// then
-		assert.Equal(t, "Be brief", result)
-	})
-
-	t.Run("joins multiple system messages with a blank line", func(t *testing.T) {
-		// given
-		messages := []Message{SystemMessage{Content: "Be brief"}, SystemMessage{Content: "Be kind"}}
-		// when
-		result := toAnthropicSystem(messages)
-		// then
-		assert.Equal(t, "Be brief\n\nBe kind", result)
-	})
-}
-
 func TestToAnthropicSystemBlocks(t *testing.T) {
 	t.Run("returns nil when there are no system messages", func(t *testing.T) {
 		// given
@@ -59,6 +30,16 @@ func TestToAnthropicSystemBlocks(t *testing.T) {
 			CacheControl: &anthropicCacheControl{Type: "ephemeral"},
 		}}
 		assert.Equal(t, expected, result)
+	})
+
+	t.Run("joins multiple system messages with a blank line", func(t *testing.T) {
+		// given
+		messages := []Message{SystemMessage{Content: "Be brief"}, UserMessage{Content: "Hi"}, SystemMessage{Content: "Be kind"}}
+		// when
+		result := toAnthropicSystemBlocks(messages)
+		// then
+		require.Len(t, result, 1)
+		assert.Equal(t, "Be brief\n\nBe kind", result[0].Text)
 	})
 }
 
@@ -172,10 +153,11 @@ func TestToAnthropicMessages(t *testing.T) {
 			&ToolMessage{ToolCallID: "toolu_1", Content: "sunny"},
 		}
 		// when
-		system := toAnthropicSystem(messages)
+		system := toAnthropicSystemBlocks(messages)
 		result := toAnthropicMessages(messages)
 		// then
-		assert.Equal(t, "Be brief", system)
+		require.Len(t, system, 1)
+		assert.Equal(t, "Be brief", system[0].Text)
 		expected := []anthropicMessage{
 			{Role: "user", Content: []anthropicContentBlock{{Type: "text", Text: "Hi"}}},
 			{Role: "assistant", Content: []anthropicContentBlock{{Type: "text", Text: "Hello"}}},
@@ -217,13 +199,6 @@ func TestToAnthropicMessages(t *testing.T) {
 }
 
 func TestToAnthropicOutputConfig(t *testing.T) {
-	t.Run("returns nil when the effort is not recognized", func(t *testing.T) {
-		// when
-		result := toAnthropicOutputConfig(Effort("bogus"))
-		// then
-		assert.Nil(t, result)
-	})
-
 	tests := []struct {
 		name     string
 		input    Effort

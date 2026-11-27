@@ -19,12 +19,14 @@ const (
 	EffortMax Effort = "max"
 )
 
-func (e Effort) valid() bool {
+func (e Effort) validated() (Effort, error) {
 	switch e {
+	case "":
+		return EffortOff, nil
 	case EffortOff, EffortLow, EffortMedium, EffortMax:
-		return true
+		return e, nil
 	default:
-		return false
+		return "", ErrInvalidEffort
 	}
 }
 

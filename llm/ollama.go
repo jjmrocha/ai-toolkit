@@ -20,8 +20,8 @@ const (
 )
 
 type ollama struct {
-	config Config
-	client *resty.Client
+	client    *resty.Client
+	maxTokens int
 }
 
 func newOllama(cfg Config) (*ollama, error) {
@@ -30,22 +30,22 @@ func newOllama(cfg Config) (*ollama, error) {
 	}
 
 	return &ollama{
-		config: cfg,
-		client: rest.NewClient(cfg.BaseURL),
+		client:    rest.NewClient(cfg.BaseURL),
+		maxTokens: cfg.MaxTokens,
 	}, nil
 }
 
-func (o *ollama) chat(ctx context.Context, messages []Message, tools []Tool) (*AssistantMessage, error) {
+func (o *ollama) chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {
 	request := ollamaChatRequest{
-		Model:    o.config.Model,
+		Model:    model,
 		Messages: toOllamaMessages(messages),
 		Tools:    toOllamaTools(tools),
 		Stream:   true,
-		Think:    toOllamaThink(o.config.Effort),
+		Think:    toOllamaThink(effort),
 	}
 
-	if o.config.MaxTokens > 0 {
-		request.Options = &ollamaOptions{NumPredict: o.config.MaxTokens}
+	if o.maxTokens > 0 {
+		request.Options = &ollamaOptions{NumPredict: o.maxTokens}
 	}
 
 	resp, err := o.client.R().
@@ -106,11 +106,11 @@ func readOllamaStream(body io.Reader) (ollamaChatResponse, error) {
 	}
 }
 
-func (o *ollama) modelInfo(ctx context.Context) (*ModelInfo, error) {
+func (o *ollama) modelInfo(ctx context.Context, model string) (*ModelInfo, error) {
 	var apiResp ollamaShowResponse
 	resp, err := o.client.R().
 		SetContext(ctx).
-		SetBody(ollamaShowRequest{Model: o.config.Model}).
+		SetBody(ollamaShowRequest{Model: model}).
 		SetResult(&apiResp).
 		Post(ollamaShowEndpoint)
 	if err != nil {
@@ -118,7 +118,7 @@ func (o *ollama) modelInfo(ctx context.Context) (*ModelInfo, error) {
 	}
 
 	if resp.StatusCode() == http.StatusNotFound {
-		return nil, fmt.Errorf("ollama: %w: %q", ErrModelNotFound, o.config.Model)
+		return nil, fmt.Errorf("ollama: %w: %q", ErrModelNotFound, model)
 	}
 
 	if resp.IsError() {
@@ -129,30 +129,5 @@ func (o *ollama) modelInfo(ctx context.Context) (*ModelInfo, error) {
 		return nil, fmt.Errorf("ollama: api error: %s", apiResp.Error)
 	}
 
-	return fromOllamaToModelInfo(apiResp, o.config.Model)
-}
-
-func (o *ollama) changeModel(ctx context.Context, model string) (*ModelInfo, error) {
-	oldModel := o.config.Model
-	o.config.Model = model
-
-	info, err := o.modelInfo(ctx)
-	if err != nil {
-		o.config.Model = oldModel
-		return nil, err
-	}
-
-	return info, nil
-}
-
-func (o *ollama) currentModel() string {
-	return o.config.Model
-}
-
-func (o *ollama) effort() Effort {
-	return o.config.Effort
-}
-
-func (o *ollama) changeEffort(e Effort) {
-	o.config.Effort = e
+	return fromOllamaToModelInfo(apiResp, model)
 }

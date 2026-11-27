@@ -27,7 +27,7 @@ func TestNewOpenRouter(t *testing.T) {
 		result, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o"})
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, openrouterBaseURL, result.config.BaseURL)
+		assert.Equal(t, openrouterBaseURL, result.client.BaseURL)
 	})
 }
 
@@ -50,7 +50,7 @@ func TestOpenRouterChat(t *testing.T) {
 		messages := []Message{SystemMessage{Content: "Be brief"}, UserMessage{Content: "Hi"}}
 		tools := []Tool{{Name: "get_weather", Description: "Get the weather", Schema: map[string]any{"type": "object"}}}
 		// when
-		_, err := o.chat(t.Context(), messages, tools)
+		_, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, messages, tools)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodPost, gotMethod)
@@ -75,7 +75,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		})
 		// when
-		_, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.NotContains(t, string(gotBody), "tools")
@@ -95,7 +95,7 @@ func TestOpenRouterChat(t *testing.T) {
 		}
 		expected := `{"role":"tool","content":"","tool_call_id":"call_1"}`
 		// when
-		_, err := o.chat(t.Context(), messages, nil)
+		_, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, messages, nil)
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, string(gotBody), expected)
@@ -112,7 +112,7 @@ func TestOpenRouterChat(t *testing.T) {
 		o, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o", BaseURL: server.URL, MaxTokens: 256})
 		require.NoError(t, err)
 		// when
-		_, err = o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err = o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		var sent orChatRequest
@@ -128,7 +128,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		})
 		// when
-		_, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.NotContains(t, string(gotBody), "max_tokens")
@@ -142,10 +142,10 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o", BaseURL: server.URL, Effort: EffortMax})
+		o, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o", BaseURL: server.URL})
 		require.NoError(t, err)
 		// when
-		_, err = o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err = o.chat(t.Context(), "openai/gpt-4o", EffortMax, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		var sent orChatRequest
@@ -164,7 +164,7 @@ func TestOpenRouterChat(t *testing.T) {
 		})
 		expected := `"cache_control":{"type":"ephemeral"}`
 		// when
-		_, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		_, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, string(gotBody), expected)
@@ -181,7 +181,7 @@ func TestOpenRouterChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -202,7 +202,7 @@ func TestOpenRouterChat(t *testing.T) {
 		})
 		expected := Stats{PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CacheReadTokens: 6, CacheWriteTokens: 3}
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -222,7 +222,7 @@ func TestOpenRouterChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "weather?"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "weather?"}}, nil)
 		// then
 		require.NoError(t, err)
 		expected := []ToolCall{
@@ -242,7 +242,7 @@ func TestOpenRouterChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "weather?"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "weather?"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "tool call index")
@@ -256,7 +256,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "ok", result.Content)
@@ -269,7 +269,7 @@ func TestOpenRouterChat(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":{"message":"model not found"}}`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "model not found")
@@ -286,7 +286,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -306,7 +306,7 @@ func TestOpenRouterChat(t *testing.T) {
 		})
 		o.client.SetRetryMaxWaitTime(time.Millisecond)
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -324,7 +324,7 @@ func TestOpenRouterChat(t *testing.T) {
 		o.client.SetRetryMaxWaitTime(time.Millisecond)
 		expected := int32(o.client.RetryCount + 1)
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "unexpected status 402")
@@ -341,7 +341,7 @@ func TestOpenRouterChat(t *testing.T) {
 		})
 		o.client.SetRetryMaxWaitTime(time.Millisecond)
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "unexpected status 402")
@@ -358,7 +358,7 @@ func TestOpenRouterChat(t *testing.T) {
 		})
 		start := time.Now()
 		// when
-		result, err := o.chat(ctx, []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(ctx, "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, context.Canceled)
@@ -374,7 +374,7 @@ func TestOpenRouterChat(t *testing.T) {
 			)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "Provider disconnected")
@@ -386,7 +386,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":`, `[DONE]`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "openrouter: reading stream")
@@ -398,22 +398,10 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"Hel"}}]}`)
 		})
 		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
+		result, err := o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "stream ended before done")
-	})
-
-	t.Run("returns an error when the response contains no choices", func(t *testing.T) {
-		// given
-		o := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
-			writeSSE(t, w, `{"choices":[],"usage":{}}`, `[DONE]`)
-		})
-		// when
-		result, err := o.chat(t.Context(), []Message{UserMessage{Content: "Hi"}}, nil)
-		// then
-		assert.Nil(t, result)
-		assert.ErrorContains(t, err, "no choices")
 	})
 }
 
@@ -432,7 +420,7 @@ func TestOpenRouterModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"data":[{"id":"openai/gpt-4o","name":"OpenAI: GPT-4o","context_length":128000}]}`)
 		})
 		// when
-		_, err := o.modelInfo(t.Context())
+		_, err := o.modelInfo(t.Context(), "openai/gpt-4o")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodGet, gotMethod)
@@ -449,7 +437,7 @@ func TestOpenRouterModelInfo(t *testing.T) {
 			]}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "openai/gpt-4o")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, &ModelInfo{Provider: ProviderOpenRouter, Name: "openai/gpt-4o", ContextSize: 128000}, result)
@@ -462,7 +450,7 @@ func TestOpenRouterModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"data":[{"id":"openai/gpt-4o","context_length":128000,"supported_parameters":["tools","reasoning"],"architecture":{"input_modalities":["text","image"]}}]}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "openai/gpt-4o")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result.Capabilities)
@@ -474,7 +462,7 @@ func TestOpenRouterModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"data":[{"id":"anthropic/claude-3","name":"Claude 3","context_length":200000}]}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "openai/gpt-4o")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrModelNotFound)
@@ -487,7 +475,7 @@ func TestOpenRouterModelInfo(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":{"message":"invalid api key"}}`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "openai/gpt-4o")
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "invalid api key")
@@ -499,39 +487,10 @@ func TestOpenRouterModelInfo(t *testing.T) {
 			writeJSON(t, w, `{"data":`)
 		})
 		// when
-		result, err := o.modelInfo(t.Context())
+		result, err := o.modelInfo(t.Context(), "openai/gpt-4o")
 		// then
 		assert.Nil(t, result)
 		assert.Error(t, err)
-	})
-}
-
-func TestOpenRouterChangeModel(t *testing.T) {
-	t.Run("switches to the model and returns its info", func(t *testing.T) {
-		// given
-		expected := &ModelInfo{Provider: ProviderOpenRouter, Name: "anthropic/claude-3", ContextSize: 200000}
-		o := newTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(t, w, `{"data":[{"id":"anthropic/claude-3","context_length":200000}]}`)
-		})
-		// when
-		result, err := o.changeModel(t.Context(), "anthropic/claude-3")
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, expected, result)
-		assert.Equal(t, "anthropic/claude-3", o.currentModel())
-	})
-
-	t.Run("keeps the old model when the new model's info cannot be fetched", func(t *testing.T) {
-		// given
-		o := newTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(t, w, `{"data":[]}`)
-		})
-		// when
-		result, err := o.changeModel(t.Context(), "anthropic/claude-3")
-		// then
-		assert.Nil(t, result)
-		assert.ErrorIs(t, err, ErrModelNotFound)
-		assert.Equal(t, "openai/gpt-4o", o.currentModel())
 	})
 }
 
