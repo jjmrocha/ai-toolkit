@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,6 +173,39 @@ func TestRun(t *testing.T) {
 		_, err := Run(ctx, cfg)
 		// then
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("returns at once when the context is done while a child holds the output", func(t *testing.T) {
+		// given
+		cfg := RunConfig{Path: "sh", Args: []string{"-c", "sleep 30 & wait"}}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		// when
+		_, err := Run(ctx, cfg)
+		// then
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Less(t, time.Since(start), defaultStopTimeout)
+	})
+
+	t.Run("stops the processes the command started when it stops the command", func(t *testing.T) {
+		// given
+		cfg := RunConfig{
+			Path:           "sh",
+			Args:           []string{"-c", "sleep 30 & echo $!; wait"},
+			MaxOutputBytes: 1,
+		}
+		// when
+		result, err := Run(t.Context(), cfg)
+		// then
+		require.NoError(t, err)
+		require.Len(t, result.Output, 1)
+		pid, err := strconv.Atoi(result.Output[0])
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+		assert.Eventually(t, func() bool {
+			return syscall.Kill(pid, 0) != nil
+		}, 2*time.Second, 10*time.Millisecond)
 	})
 
 	t.Run("runs the command with only the given environment", func(t *testing.T) {

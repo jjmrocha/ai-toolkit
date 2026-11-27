@@ -67,6 +67,7 @@ func NewProcess(cfg ProcessConfig) (*Process, error) {
 	cmd := exec.Command(cfg.Path, cfg.Args...) //nolint:gosec // command and args are operator-provided configuration
 	cmd.Dir = cfg.Dir
 	cmd.Env = cfg.Env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	var stdin io.WriteCloser
 
@@ -168,9 +169,10 @@ func (p *Process) readLoop(stdout io.ReadCloser) {
 }
 
 // Close stops the process and releases everything [NewProcess] started. An
-// exited process is reaped at once. A running one gets a grace period to exit,
-// then SIGTERM, then after a second grace period SIGKILL. Close blocks until
-// the process is reaped. It is safe to call more than once.
+// exited process is reaped at once. A running one with a stdin first gets a
+// grace period to exit once its stdin closes. Then the process and every process
+// it started get SIGTERM, and after a second grace period SIGKILL. Close blocks
+// until the process is reaped. It is safe to call more than once.
 func (p *Process) Close() {
 	p.closeOnce.Do(func() {
 		close(p.closing)
@@ -180,14 +182,29 @@ func (p *Process) Close() {
 }
 
 func (p *Process) stopProcess() {
-	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		select {
-		case <-p.exited:
-			return
-		case <-time.After(defaultStopTimeout):
-		}
+	if p.allowInput && p.exitsWithin(defaultStopTimeout) {
+		return
+	}
 
-		_ = p.cmd.Process.Signal(sig)
+	if !p.Running() {
+		return
+	}
+
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
+
+	if p.exitsWithin(defaultStopTimeout) {
+		return
+	}
+
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+}
+
+func (p *Process) exitsWithin(timeout time.Duration) bool {
+	select {
+	case <-p.exited:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 
