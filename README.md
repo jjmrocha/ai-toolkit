@@ -4,8 +4,8 @@
 ![Go](https://img.shields.io/badge/go-1.27.1%2B-00ADD8?logo=go)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Go packages for LLM applications: one chat API, tools, MCP, skills, and an
-agent loop that uses them.**
+Go packages for LLM applications: one chat API, tools, MCP, skills, and an
+agent loop that uses them.
 
 I built this toolkit for my own projects, and it follows my own preferences.
 More mature libraries exist. If this one fits your needs, use it.
@@ -13,17 +13,6 @@ More mature libraries exist. If this one fits your needs, use it.
 ```bash
 go get github.com/jjmrocha/ai-toolkit
 ```
-
-## Highlights
-
-- 🔌 **One API, three providers**: OpenRouter, Ollama and Anthropic.
-- 🎯 **Typed decisions**: a model answers yes/no, choice and score questions with probabilities, not text.
-- 🛠️ **Tools**: a schema builder, typed argument access, and one place to approve every call.
-- 🧩 **MCP servers as tools**: start a stdio server, and its tools join your other tools.
-- 📚 **Skills on demand**: the model loads a skill's instructions only when it needs them.
-- 📦 **Ready-made tool packs**: web, code, shell, files, dates and more, in one call each.
-- 🔁 **An agent loop**: it runs tool calls, compacts the context and resumes saved sessions.
-- 👥 **Sub-agents with their own context**: hand a task to a second agent and get back only the answer.
 
 ## Quick start
 
@@ -78,14 +67,14 @@ func run(ctx context.Context) error {
 
 | Package | What it does |
 | --- | --- |
-| [`llm`](#llm) | One chat API across three providers |
-| [`decision`](#decision) | Typed questions answered with probabilities, not text |
-| [`tools`](#tools) | Registers tools and runs the model's calls |
-| [`mcp`](#mcp) | Turns an MCP server's tools into `tools` entries |
-| [`skills`](#skills) | Instructions the model loads by name, when it needs them |
-| [`packs`](#packs) | Ready-made tool bundles, registered in one call |
-| [`agent`](#agent) | Runs the model's tool calls until the model answers |
-| [`subagent`](#subagent) | Named sub-agents a model can hand tasks to |
+| [`llm`](#llm) | One chat API for OpenRouter, Ollama and Anthropic |
+| [`decision`](#decision) | Yes/no, choice and score questions, answered with probabilities instead of text |
+| [`tools`](#tools) | A schema builder, typed argument access, and one place to approve every tool call |
+| [`mcp`](#mcp) | Starts a stdio MCP server and adds its tools to your other tools |
+| [`skills`](#skills) | Instructions the model loads only when it needs them |
+| [`packs`](#packs) | Ready-made tools for the web, code, shell, files, dates and more, in one call each |
+| [`agent`](#agent) | Runs tool calls, compacts the context and resumes saved sessions |
+| [`subagent`](#subagent) | Hands a task to a second agent and returns only its answer |
 
 The full API reference is on
 [pkg.go.dev](https://pkg.go.dev/github.com/jjmrocha/ai-toolkit).
@@ -234,6 +223,7 @@ defer client.Close()
 - The client registers each server tool as `<Name>__<tool>`. Set `NoToolPrefix` to keep the server's own tool names. Then `NewClient` fails with `ErrToolNameTaken` if a name is already in the `ToolBox`. When the server's tool list changes, the client updates the registered tools.
 - `Close` stops the server process and removes its tools. If the server disconnects, the client also removes its tools.
 - The server gets a filtered set of environment variables. To give it other variables, name them in `InheritEnv`.
+- `IncludedTools` and `ExcludedTools` choose which of the server's tools to register.
 - `Manager` starts and stops several servers by name. All their tools go into one `ToolBox`.
 
 ### `skills`
@@ -285,13 +275,14 @@ defer pack.Close()
 | `ThinkingTools` | Step-by-step reasoning it can revise and branch, via [sequential-thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) | `npx` on `PATH`; Node.js 24 or newer |
 | `LibraryTools` | Current documentation for libraries and frameworks, via [context7](https://github.com/upstash/context7) | `npx` on `PATH`; Node.js 20.18.1 or newer; `CONTEXT7_API_KEY` optional |
 | `FinanceTools` | Market data from Yahoo Finance: quotes, price history, financial statements, analyst estimates, news, holders, funds, options and screeners, via [yfmcp](https://github.com/narumiruna/yfinance-mcp) | `uvx` on `PATH` |
-| `ShellTools` | A `/bin/sh` command runner | — |
-| `FileTools` | The files in one folder, and no files outside it. Read-only mode registers only reading, listing and searching | — |
-| `DateTools` | The date, time of day and time zone | — |
-| `DecisionTools` | Typed questions to a decision model, answered with probabilities | A `decision.Decision` |
+| `ShellTools` | A `/bin/sh` command runner | Nothing |
+| `FileTools` | The files in one folder, and no files outside it. Read-only mode registers only reading, listing and searching | Nothing |
+| `DateTools` | The date, time of day and time zone | Nothing |
+| `DecisionTools` | Typed questions to a decision model | A `decision.Decision` |
 | `SubAgentTools` | A `subagent` tool that hands a task to another agent | A `subagent.Manager` |
 
-- The five MCP packs register their tools with the server's prefix, such as `donsetch__web_search`. To keep the server's own names, set `NoToolPrefix` in the pack's config, such as `WebConfig.NoToolPrefix`. If a name is already in the `ToolBox`, the pack fails with `mcp.ErrToolNameTaken`.
+- The five MCP packs register their tools with the server's prefix, such as `donsetch__web_search`. To keep the server's own names, set `NoToolPrefix` in the pack's config, such as `WebConfig.NoToolPrefix`.
+- The other packs fail with `mcp.ErrToolNameTaken` when one of their tool names is already in the `ToolBox`. An MCP pack fails the same way only when `NoToolPrefix` is set.
 - Always call `Close` when you no longer need a pack. It removes the pack's tools and stops the server the pack started, if any.
 - `Instructions` returns the pack's usage instructions for the system prompt. It returns nil when the pack has none.
 
@@ -327,7 +318,7 @@ fmt.Println(resp.Content)
 - To change the model, call `ChangeModel` on the `llm.LLM` you passed to `agent.New`. The agent uses the new context window from the next turn.
 - To change what the model sees for each user message, set `Config.Interceptor`. It gets a copy of the conversation so far and the user's text. For example, it can add the skill to load. An empty result keeps the user's text.
 - `agent.New` takes any `agent.Model`. An `llm.LLM` is one; a fake model lets you test an agent without a provider.
-- `Feedback` reports tool calls, token usage and context compaction. To handle only some events, embed `NopFeedback` in your type.
+- `Feedback` reports tool calls, token usage and context compaction. To handle only some events, embed `NopFeedback` in your type. `NewStdoutFeedback` prints every event.
 
 ### `subagent`
 
@@ -358,9 +349,10 @@ if err != nil {
 defer pack.Close()
 ```
 
-- Each sub-agent has its own `agent.Agent`, prompt, tools and skills. It inherits nothing from the agent that calls it.
+- Each sub-agent has its own prompt, tools and skills, and runs on the `agent.Agent` you give it. It inherits nothing from the agent that calls it.
 - Each run starts a new conversation and closes it after the final answer. The calling agent gets only the answer, so its context stays small.
 - The `subagent` tool's description lists the sub-agents, and the model picks one by name. Register every sub-agent before you call `SubAgentTools`.
+- Do not give a sub-agent the `ToolBox` that holds the `subagent` tool. Its runs could then start sub-agents with no limit.
 - To start a sub-agent from your own code, call `Run`.
 - Only one run of an `agent.Agent` can be in progress at a time. While it runs, `Run` returns `ErrAgentBusy` for every name registered with that agent.
 - `SetFeedback` installs a `Feedback` that reports the start, end, tool calls and token usage of each run. Each event includes the sub-agent's name.
@@ -375,8 +367,8 @@ your environment and any credentials in it. MCP servers and skill scripts get a
 filtered environment, but they can still read credential files on disk.
 
 Register these tools only for a model and a conversation that you trust with
-this access. Take MCP commands and skill folders from your own configuration.
-Never take them from untrusted input.
+this access. Take MCP commands and skill folders only from your own
+configuration.
 
 Each sub-agent uses its own `ToolBox`. An interceptor on the main `ToolBox`
 does not see the sub-agent's tool calls. If a sub-agent needs a policy, set an
