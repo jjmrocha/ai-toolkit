@@ -11,12 +11,16 @@ import (
 )
 
 func exerciseAllEvents(fb Feedback) {
+	fb.SessionStarted()
+	fb.SessionResumed("abc")
 	fb.ToolCalled("echo", nil)
 	fb.ToolReturned("echo", "ok", nil, time.Millisecond)
 	fb.InterimTextReceived("checking")
 	fb.ContextCompacted()
 	fb.ContextCompactionFailed(errors.New("boom"))
 	fb.TokensUsed(5, 0)
+	fb.SessionReset()
+	fb.SessionClosed()
 }
 
 func TestNewWriterFeedback(t *testing.T) {
@@ -25,6 +29,16 @@ func TestNewWriterFeedback(t *testing.T) {
 		fire     func(Feedback)
 		expected string
 	}{
+		{
+			name:     "session started",
+			fire:     func(fb Feedback) { fb.SessionStarted() },
+			expected: "New session started\n",
+		},
+		{
+			name:     "session resumed",
+			fire:     func(fb Feedback) { fb.SessionResumed("abc") },
+			expected: "Session resumed: abc\n",
+		},
 		{
 			name:     "tool called",
 			fire:     func(fb Feedback) { fb.ToolCalled("get_weather", map[string]any{"city": "Lisbon"}) },
@@ -57,6 +71,16 @@ func TestNewWriterFeedback(t *testing.T) {
 			},
 			expected: "Tokens used: 115\n",
 		},
+		{
+			name:     "session reset",
+			fire:     func(fb Feedback) { fb.SessionReset() },
+			expected: "Session reset\n",
+		},
+		{
+			name:     "session closed",
+			fire:     func(fb Feedback) { fb.SessionClosed() },
+			expected: "Session closed\n",
+		},
 	}
 
 	for _, tc := range events {
@@ -80,12 +104,16 @@ func TestNewWriterFeedback(t *testing.T) {
 		exerciseAllEvents(fb)
 		// then
 		result := out.String()
-		expected := "Tool called: echo\n" +
+		expected := "New session started\n" +
+			"Session resumed: abc\n" +
+			"Tool called: echo\n" +
 			"Tool returned: echo ok 1ms\n" +
 			"Interim text received: checking\n" +
 			"Context was compacted\n" +
 			"Context compaction failed: boom\n" +
-			"Tokens used: 5\n"
+			"Tokens used: 5\n" +
+			"Session reset\n" +
+			"Session closed\n"
 		assert.Equal(t, expected, result)
 	})
 }

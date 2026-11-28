@@ -98,6 +98,7 @@ type recordingFeedback struct {
 	cached        []int
 	interim       []string
 	compactionErr error
+	resumedIDs    []string
 }
 
 func (f *recordingFeedback) ToolCalled(toolName string, args map[string]any) {
@@ -123,6 +124,13 @@ func (f *recordingFeedback) ContextCompacted() { f.events = append(f.events, "Co
 func (f *recordingFeedback) ContextCompactionFailed(err error) {
 	f.compactionErr = err
 	f.events = append(f.events, "ContextCompactionFailed")
+}
+func (f *recordingFeedback) SessionReset()   { f.events = append(f.events, "SessionReset") }
+func (f *recordingFeedback) SessionStarted() { f.events = append(f.events, "SessionStarted") }
+func (f *recordingFeedback) SessionClosed()  { f.events = append(f.events, "SessionClosed") }
+func (f *recordingFeedback) SessionResumed(sessionID string) {
+	f.resumedIDs = append(f.resumedIDs, sessionID)
+	f.events = append(f.events, "SessionResumed")
 }
 
 func mustNewTestAgent(t testing.TB, cfg Config, fb Feedback) *Agent {
@@ -199,6 +207,44 @@ func TestNew(t *testing.T) {
 }
 
 func TestStartSession(t *testing.T) {
+	t.Run("fires the SessionStarted event", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		agt := mustNewTestAgent(t, Config{}, fb)
+		// when
+		agt.StartSession(SessionConfig{Prompt: "be terse"})
+		// then
+		assert.Equal(t, []string{"SessionStarted"}, fb.events)
+	})
+
+	t.Run("fires the SessionResumed event with the session id when it restores turns", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		agt := mustNewTestAgent(t, Config{}, fb)
+		restored := []llm.Message{
+			llm.UserMessage{Content: "hi"},
+			llm.AssistantMessage{Content: "hello"},
+		}
+		// when
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: restored, ID: "saved"})
+		// then
+		assert.Equal(t, []string{"SessionResumed"}, fb.events)
+		assert.Equal(t, []string{"saved"}, fb.resumedIDs)
+	})
+
+	t.Run("fires the SessionStarted event when the restored messages are all system messages", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		agt := mustNewTestAgent(t, Config{}, fb)
+		restored := []llm.Message{
+			llm.SystemMessage{Content: "old prompt"},
+		}
+		// when
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: restored})
+		// then
+		assert.Equal(t, []string{"SessionStarted"}, fb.events)
+	})
+
 	t.Run("offers the session's tools to the model", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{
@@ -393,14 +439,16 @@ func TestResetSession(t *testing.T) {
 		assert.Empty(t, fb.events)
 	})
 
-	t.Run("succeeds after a session has started", func(t *testing.T) {
+	t.Run("succeeds and fires SessionReset after a session has started", func(t *testing.T) {
 		// given
-		agt := mustNewTestAgent(t, Config{}, &recordingFeedback{})
+		fb := &recordingFeedback{}
+		agt := mustNewTestAgent(t, Config{}, fb)
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		err := agt.ResetSession()
 		// then
 		require.NoError(t, err)
+		assert.Equal(t, []string{"SessionStarted", "SessionReset"}, fb.events)
 	})
 
 	t.Run("discards the restored messages", func(t *testing.T) {
@@ -440,6 +488,17 @@ func TestClose(t *testing.T) {
 		agt.Close()
 		// then
 		assert.Empty(t, toolNames(tb))
+	})
+
+	t.Run("fires the SessionClosed event", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		agt := mustNewTestAgent(t, Config{}, fb)
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		agt.Close()
+		// then
+		assert.Equal(t, []string{"SessionStarted", "SessionClosed"}, fb.events)
 	})
 }
 
@@ -634,26 +693,24 @@ func TestSetFeedback(t *testing.T) {
 		// given
 		old := &recordingFeedback{}
 		replacement := &recordingFeedback{}
-		agt := failingCompactionAgent(old)
+		agt := mustNewTestAgent(t, Config{}, old)
 		// when
 		agt.SetFeedback(replacement)
-		err := agt.CompactContext(t.Context())
+		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// then
-		require.Error(t, err)
 		assert.Empty(t, old.events)
-		assert.Equal(t, []string{"ContextCompactionFailed"}, replacement.events)
+		assert.Equal(t, []string{"SessionStarted"}, replacement.events)
 	})
 
 	t.Run("keeps the existing sink when fb is nil", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
-		agt := failingCompactionAgent(fb)
+		agt := mustNewTestAgent(t, Config{}, fb)
 		// when
 		agt.SetFeedback(nil)
-		err := agt.CompactContext(t.Context())
+		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// then
-		require.Error(t, err)
-		assert.Equal(t, []string{"ContextCompactionFailed"}, fb.events)
+		assert.Equal(t, []string{"SessionStarted"}, fb.events)
 	})
 }
 
@@ -799,7 +856,7 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, []int{15, 30, 20}, fb.stats)
-		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
+		assert.Equal(t, []string{"SessionStarted", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
 	})
 
 	t.Run("passes each response's cache-read tokens to TokensUsed", func(t *testing.T) {
@@ -844,7 +901,7 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Let me check"}, fb.interim)
-		assert.Equal(t, []string{"InterimTextReceived", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
+		assert.Equal(t, []string{"SessionStarted", "InterimTextReceived", "TokensUsed", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
 	})
 
 	t.Run("does not fire InterimTextReceived when tool calls come without text", func(t *testing.T) {
@@ -961,7 +1018,7 @@ func TestProcess(t *testing.T) {
 		_, err := agt.Process(t.Context(), "hi")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, []string{"TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
+		assert.Equal(t, []string{"SessionStarted", "TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
 	})
 
 	t.Run("returns ErrMaxIterations when the iteration cap is reached", func(t *testing.T) {

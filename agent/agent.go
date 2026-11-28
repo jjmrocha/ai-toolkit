@@ -67,7 +67,9 @@ func New(cfg Config, model Model) (*Agent, error) {
 // in that ToolBox and append their catalog to the system message, until
 // [Agent.Close] or the next session. SessionConfig.Messages, if set, resumes a
 // saved conversation after the system message. The session gets a new id, or
-// SessionConfig.ID if set; see [Agent.SessionID].
+// SessionConfig.ID if set; see [Agent.SessionID]. It fires
+// [Feedback.SessionResumed] when it restores at least one message, and
+// [Feedback.SessionStarted] otherwise.
 func (a *Agent) StartSession(cfg SessionConfig) {
 	a.unregisterSkills()
 
@@ -84,12 +86,20 @@ func (a *Agent) StartSession(cfg SessionConfig) {
 	}
 
 	system := llm.SystemMessage{Content: prompt}
-	a.messages = append([]llm.Message{system}, restoredMessages(cfg.Messages)...)
+	restored := restoredMessages(cfg.Messages)
+	a.messages = append([]llm.Message{system}, restored...)
 
 	a.sessionID = cfg.ID
 	if a.sessionID == "" {
 		a.sessionID = token.New()
 	}
+
+	if len(restored) > 0 {
+		a.feedback.SessionResumed(a.sessionID)
+		return
+	}
+
+	a.feedback.SessionStarted()
 }
 
 func (a *Agent) unregisterSkills() {
@@ -141,6 +151,7 @@ func (a *Agent) ResetSession() error {
 
 	a.messages = a.messages[:1]
 	a.sessionID = token.New()
+	a.feedback.SessionReset()
 	return nil
 }
 
@@ -152,6 +163,7 @@ func (a *Agent) Close() {
 	a.toolBox = nil
 	a.messages = nil
 	a.sessionID = ""
+	a.feedback.SessionClosed()
 }
 
 // Messages returns a copy of the conversation as the model sees it: the system

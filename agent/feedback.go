@@ -37,6 +37,17 @@ type Feedback interface {
 	// total. cacheReadTokens is the part of that response's prompt read from the
 	// prompt cache.
 	TokensUsed(totalTokens, cacheReadTokens int)
+	// SessionReset fires when [Agent.ResetSession] clears a session.
+	SessionReset()
+	// SessionStarted fires when [Agent.StartSession] begins a new conversation.
+	SessionStarted()
+	// SessionResumed fires instead of [Feedback.SessionStarted] when
+	// [Agent.StartSession] restores at least one message from
+	// SessionConfig.Messages. sessionID is the session's id; see
+	// [Agent.SessionID].
+	SessionResumed(sessionID string)
+	// SessionClosed fires when [Agent.Close] ends a session.
+	SessionClosed()
 }
 
 type writerFeedback struct {
@@ -91,6 +102,22 @@ func (w *writerFeedback) TokensUsed(totalTokens, _ int) {
 	_, _ = fmt.Fprintln(w.out, "Tokens used:", totalTokens)
 }
 
+func (w *writerFeedback) SessionReset() {
+	_, _ = fmt.Fprintln(w.out, "Session reset")
+}
+
+func (w *writerFeedback) SessionStarted() {
+	_, _ = fmt.Fprintln(w.out, "New session started")
+}
+
+func (w *writerFeedback) SessionResumed(sessionID string) {
+	_, _ = fmt.Fprintln(w.out, "Session resumed:", sessionID)
+}
+
+func (w *writerFeedback) SessionClosed() {
+	_, _ = fmt.Fprintln(w.out, "Session closed")
+}
+
 // NopFeedback is a [Feedback] that ignores every event. [New] installs it.
 // Embed it in your own type to handle only the events you care about:
 //
@@ -121,4 +148,20 @@ func (NopFeedback) ContextCompactionFailed(_ error) {
 
 // TokensUsed does nothing.
 func (NopFeedback) TokensUsed(_, _ int) {
+}
+
+// SessionReset does nothing.
+func (NopFeedback) SessionReset() {
+}
+
+// SessionStarted does nothing.
+func (NopFeedback) SessionStarted() {
+}
+
+// SessionResumed does nothing.
+func (NopFeedback) SessionResumed(_ string) {
+}
+
+// SessionClosed does nothing.
+func (NopFeedback) SessionClosed() {
 }
