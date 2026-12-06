@@ -70,6 +70,32 @@ func TestFileToolsInstructions(t *testing.T) {
 		assert.NotContains(t, result.Text, "file_edit")
 		assert.NotContains(t, result.Text, "delete")
 	})
+
+	t.Run("labels the instructions with the prefix", func(t *testing.T) {
+		// given
+		toolBox := tools.NewToolBox()
+		pack, err := FileTools(toolBox, FileConfig{Path: t.TempDir(), ToolPrefix: "kb"})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pack.Close() })
+		// when
+		result := pack.Instructions()
+		// then
+		assert.Equal(t, "kb", result.Name)
+	})
+
+	t.Run("names the tools by the prefix", func(t *testing.T) {
+		// given
+		toolBox := tools.NewToolBox()
+		pack, err := FileTools(toolBox, FileConfig{Path: t.TempDir(), ToolPrefix: "kb"})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pack.Close() })
+		// when
+		result := pack.Instructions()
+		// then
+		assert.Contains(t, result.Text, "kb_search")
+		assert.Contains(t, result.Text, "kb_edit")
+		assert.NotContains(t, result.Text, "file_")
+	})
 }
 
 func rootWith(t *testing.T, files map[string]string) string {

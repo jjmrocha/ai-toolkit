@@ -48,11 +48,11 @@ const (
 
 const fileInstruction = `These tools reach only the folder %s and nothing
 outside it; name every file relative to that folder and never absolute. Find
-which file says something with file_search rather than reading the folder
+which file says something with %s rather than reading the folder
 through, and when a search ends exactly on its limit it reported the whole
 answer.`
 
-const fileWriteInstruction = `file_edit changes one chosen place: include enough
+const fileWriteInstruction = `%s changes one chosen place: include enough
 of the surroundings to make the target text unambiguous. Never delete work you
 did not make, and never discard a whole folder's content behind a single call.`
 
@@ -66,6 +66,7 @@ type FileConfig struct {
 	ReadOnly bool
 	// ToolPrefix is the part before the underscore in every tool name: "kb"
 	// registers "kb_read", "kb_write" and so on. Empty means "file".
+	// [ToolPack.Instructions] uses the same names and is labeled with the prefix.
 	ToolPrefix string
 }
 
@@ -78,13 +79,13 @@ type filePack struct {
 }
 
 func (p *filePack) Instructions() *mcp.Instruction {
-	text := fmt.Sprintf(fileInstruction, p.path)
+	text := fmt.Sprintf(fileInstruction, p.path, p.toolName(searchToolName))
 	if !p.readOnly {
-		text += " " + fileWriteInstruction
+		text += " " + fmt.Sprintf(fileWriteInstruction, p.toolName(editToolName))
 	}
 
 	return &mcp.Instruction{
-		Name: "file",
+		Name: p.prefix,
 		Text: text,
 	}
 }
