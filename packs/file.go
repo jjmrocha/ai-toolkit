@@ -22,13 +22,14 @@ import (
 )
 
 const (
-	readToolName        = "file_read"
-	writeToolName       = "file_write"
-	editToolName        = "file_edit"
-	listToolName        = "file_list"
-	searchToolName      = "file_search"
-	deleteToolName      = "file_delete"
-	workdirToolName     = "file_workdir"
+	defaultToolPrefix   = "file"
+	readToolName        = "read"
+	writeToolName       = "write"
+	editToolName        = "edit"
+	listToolName        = "list"
+	searchToolName      = "search"
+	deleteToolName      = "delete"
+	workdirToolName     = "workdir"
 	pathArg             = "path"
 	contentArg          = "content"
 	oldStringArg        = "old_string"
@@ -61,8 +62,11 @@ type FileConfig struct {
 	// the current working directory, and empty means that directory itself.
 	Path string
 	// ReadOnly registers only "file_read", "file_list", "file_search" and
-	// "file_workdir".
+	// "file_workdir". With [FileConfig.ToolPrefix] set, the names follow it.
 	ReadOnly bool
+	// ToolPrefix is the part before the underscore in every tool name: "kb"
+	// registers "kb_read", "kb_write" and so on. Empty means "file".
+	ToolPrefix string
 }
 
 type filePack struct {
@@ -70,6 +74,7 @@ type filePack struct {
 	root     *os.Root
 	path     string
 	readOnly bool
+	prefix   string
 }
 
 func (p *filePack) Instructions() *mcp.Instruction {
@@ -102,6 +107,8 @@ func (p *filePack) Close() error {
 //   - "file_workdir" returns the folder's absolute path, for naming a file to a
 //     tool outside the pack
 //
+// [FileConfig.ToolPrefix] replaces "file" in these names.
+//
 // With [FileConfig.ReadOnly], only "file_read", "file_list", "file_search" and
 // "file_workdir" are registered, and [ToolPack.Instructions] leaves out editing
 // and deleting.
@@ -133,10 +140,16 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 		return nil, fmt.Errorf("opening root: %w", err)
 	}
 
+	prefix := cfg.ToolPrefix
+	if prefix == "" {
+		prefix = defaultToolPrefix
+	}
+
 	pack := &filePack{
 		root:     opened,
 		path:     absPath,
 		readOnly: cfg.ReadOnly,
+		prefix:   prefix,
 	}
 
 	registrations := pack.readRegistrations()
@@ -154,24 +167,28 @@ func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 
 func (p *filePack) readRegistrations() []registration {
 	return []registration{
-		{tool: readFileTool(), handler: p.readFile},
-		{tool: listDirTool(), handler: p.listDir},
-		{tool: searchFilesTool(), handler: p.searchFiles},
-		{tool: workdirTool(), handler: p.workdir},
+		{tool: readFileTool(p.toolName(readToolName)), handler: p.readFile},
+		{tool: listDirTool(p.toolName(listToolName)), handler: p.listDir},
+		{tool: searchFilesTool(p.toolName(searchToolName)), handler: p.searchFiles},
+		{tool: workdirTool(p.toolName(workdirToolName)), handler: p.workdir},
 	}
 }
 
 func (p *filePack) writeRegistrations() []registration {
 	return []registration{
-		{tool: writeFileTool(), handler: p.writeFile},
-		{tool: editFileTool(), handler: p.editFile},
-		{tool: deleteFileTool(), handler: p.deleteFile},
+		{tool: writeFileTool(p.toolName(writeToolName)), handler: p.writeFile},
+		{tool: editFileTool(p.toolName(editToolName)), handler: p.editFile},
+		{tool: deleteFileTool(p.toolName(deleteToolName)), handler: p.deleteFile},
 	}
 }
 
-func readFileTool() llm.Tool {
+func (p *filePack) toolName(name string) string {
+	return p.prefix + "_" + name
+}
+
+func readFileTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: readToolName,
+		Name: name,
 		Description: "Read a text file, one page at a time. The result carries the lines returned and how " +
 			"many the file holds, so a file longer than one page is read by calling again with a larger " +
 			"offset.",
@@ -184,9 +201,9 @@ func readFileTool() llm.Tool {
 	}
 }
 
-func writeFileTool() llm.Tool {
+func writeFileTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: writeToolName,
+		Name: name,
 		Description: "Write a text file, replacing whatever it held. Folders the path needs are created. " +
 			"Use it for a new file or a rewrite. The result names the file twice, as the path given here " +
 			"and as its full path, which is the one to hand to a tool that works outside this folder.",
@@ -197,9 +214,9 @@ func writeFileTool() llm.Tool {
 	}
 }
 
-func editFileTool() llm.Tool {
+func editFileTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: editToolName,
+		Name: name,
 		Description: "Change part of a text file by replacing one piece of text with another. The text to " +
 			"replace must appear exactly once in the file, so include enough of its surroundings to be " +
 			"sure; nothing is written when it appears zero times or more than once. An empty replacement " +
@@ -212,9 +229,9 @@ func editFileTool() llm.Tool {
 	}
 }
 
-func listDirTool() llm.Tool {
+func listDirTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: listToolName,
+		Name: name,
 		Description: "List what a folder holds, sorted by name: one element per entry, carrying its name, " +
 			"its size in bytes for a file, and its full path, which is the one to hand to a tool that " +
 			"works outside this folder. It lists one folder, not the tree below it.",
@@ -225,9 +242,9 @@ func listDirTool() llm.Tool {
 	}
 }
 
-func searchFilesTool() llm.Tool {
+func searchFilesTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: searchToolName,
+		Name: name,
 		Description: "Search the files of a folder for the lines matching a regular expression, and " +
 			"return each one with the file it came from and its line number. Use it to find which file " +
 			"says something when the folder is too large to read through. Binary files are passed over. " +
@@ -247,9 +264,9 @@ func searchFilesTool() llm.Tool {
 	}
 }
 
-func deleteFileTool() llm.Tool {
+func deleteFileTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: deleteToolName,
+		Name: name,
 		Description: "Delete a file, or a folder that is already empty. A folder that still holds anything " +
 			"is kept, so its contents are deleted one by one or not at all. What is deleted does not come " +
 			"back.",
@@ -260,9 +277,9 @@ func deleteFileTool() llm.Tool {
 	}
 }
 
-func workdirTool() llm.Tool {
+func workdirTool(name string) llm.Tool {
 	return llm.Tool{
-		Name: workdirToolName,
+		Name: name,
 		Description: "Return the absolute path of the folder these tools work in. The file tools take " +
 			"paths relative to it, so use this to build the full path of a file for a tool that works " +
 			"outside this folder.",

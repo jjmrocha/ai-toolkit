@@ -276,7 +276,7 @@ defer pack.Close()
 | `LibraryTools` | Current documentation for libraries and frameworks, via [context7](https://github.com/upstash/context7) | `npx` on `PATH`; Node.js 20.18.1 or newer; `CONTEXT7_API_KEY` optional |
 | `FinanceTools` | Market data from Yahoo Finance: quotes, price history, financial statements, analyst estimates, news, holders, funds, options and screeners, via [yfmcp](https://github.com/narumiruna/yfinance-mcp) | `uvx` on `PATH` |
 | `ShellTools` | A `/bin/sh` command runner | Nothing |
-| `FileTools` | The files in one folder, and no files outside it. Read-only mode registers only reading, listing and searching | Nothing |
+| `FileTools` | The files in one folder, and no files outside it. Read-only mode registers only reading, listing and searching. The host can choose the prefix of the tool names | Nothing |
 | `DateTools` | The date, time of day and time zone | Nothing |
 | `DecisionTools` | Typed questions to a decision model | A `decision.Decision` |
 | `SubAgentTools` | A `subagent` tool that hands a task to another agent | A `subagent.Manager` |

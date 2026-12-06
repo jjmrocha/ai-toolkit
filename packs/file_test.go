@@ -51,7 +51,7 @@ func TestFileToolsInstructions(t *testing.T) {
 		// when
 		result := pack.Instructions()
 		// then
-		assert.Contains(t, result.Text, editToolName)
+		assert.Contains(t, result.Text, "file_edit")
 		assert.Contains(t, result.Text, "delete")
 	})
 
@@ -66,8 +66,8 @@ func TestFileToolsInstructions(t *testing.T) {
 		result := pack.Instructions()
 		// then
 		assert.Contains(t, result.Text, folder)
-		assert.Contains(t, result.Text, searchToolName)
-		assert.NotContains(t, result.Text, editToolName)
+		assert.Contains(t, result.Text, "file_search")
+		assert.NotContains(t, result.Text, "file_edit")
 		assert.NotContains(t, result.Text, "delete")
 	})
 }
@@ -96,7 +96,7 @@ func runFileTool(t *testing.T, root string, name string, args map[string]any) (s
 
 	defer func() { _ = pack.Close() }()
 
-	call := llm.ToolCall{ID: "call-1", Name: name, Arguments: args}
+	call := llm.ToolCall{ID: "call-1", Name: defaultToolPrefix + "_" + name, Arguments: args}
 
 	message, err := toolBox.Execute(t.Context(), call)
 	if err != nil {
@@ -122,8 +122,8 @@ func TestFileTools(t *testing.T) {
 		}
 
 		expected := []string{
-			deleteToolName, editToolName, listToolName, readToolName,
-			searchToolName, workdirToolName, writeToolName,
+			"file_delete", "file_edit", "file_list", "file_read",
+			"file_search", "file_workdir", "file_write",
 		}
 		assert.Equal(t, expected, names)
 	})
@@ -137,7 +137,7 @@ func TestFileTools(t *testing.T) {
 
 		defer func() { _ = pack.Close() }()
 		// then
-		expected := []string{listToolName, readToolName, searchToolName, workdirToolName}
+		expected := []string{"file_list", "file_read", "file_search", "file_workdir"}
 		result := fn.Map(toolBox.Tools(), func(tool llm.Tool) string { return tool.Name })
 		assert.Equal(t, expected, result)
 	})
@@ -180,8 +180,8 @@ func TestFileTools(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		expected := []string{
-			deleteToolName, editToolName, listToolName, readToolName,
-			searchToolName, workdirToolName, writeToolName,
+			"file_delete", "file_edit", "file_list", "file_read",
+			"file_search", "file_workdir", "file_write",
 		}
 		result := fn.Map(toolBox.Tools(), func(tool llm.Tool) string { return tool.Name })
 		assert.ElementsMatch(t, expected, result)
@@ -195,6 +195,52 @@ func TestFileTools(t *testing.T) {
 		pack, err := FileTools(toolBox, FileConfig{Path: root})
 		// then
 		require.Error(t, err)
+		assert.Nil(t, pack)
+		assert.Empty(t, toolBox.Tools())
+	})
+
+	t.Run("registers the tools under the given prefix", func(t *testing.T) {
+		// given
+		toolBox := tools.NewToolBox()
+		// when
+		pack, err := FileTools(toolBox, FileConfig{Path: t.TempDir(), ToolPrefix: "kb"})
+		require.NoError(t, err)
+
+		defer func() { _ = pack.Close() }()
+		// then
+		expected := []string{
+			"kb_delete", "kb_edit", "kb_list", "kb_read",
+			"kb_search", "kb_workdir", "kb_write",
+		}
+		result := fn.Map(toolBox.Tools(), func(tool llm.Tool) string { return tool.Name })
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("runs a tool registered under the given prefix", func(t *testing.T) {
+		// given
+		root := rootWith(t, map[string]string{"notes.md": "one\n"})
+		toolBox := tools.NewToolBox()
+		pack, err := FileTools(toolBox, FileConfig{Path: root, ToolPrefix: "kb"})
+		require.NoError(t, err)
+
+		defer func() { _ = pack.Close() }()
+
+		call := llm.ToolCall{ID: "call-1", Name: "kb_read", Arguments: map[string]any{"path": "notes.md"}}
+		// when
+		result, err := toolBox.Execute(t.Context(), call)
+		// then
+		require.NoError(t, err)
+		expected := "<file lines=\"1-1 of 1\">\none\n</file>"
+		assert.Equal(t, expected, result.Content)
+	})
+
+	t.Run("rejects a prefix that makes an invalid tool name", func(t *testing.T) {
+		// given
+		toolBox := tools.NewToolBox()
+		// when
+		pack, err := FileTools(toolBox, FileConfig{Path: t.TempDir(), ToolPrefix: "k b"})
+		// then
+		require.ErrorIs(t, err, tools.ErrInvalidToolName)
 		assert.Nil(t, pack)
 		assert.Empty(t, toolBox.Tools())
 	})
