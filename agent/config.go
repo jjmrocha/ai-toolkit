@@ -39,9 +39,16 @@ type SessionConfig struct {
 // should respect ctx and limit its own time.
 type Interceptor func(ctx context.Context, history []llm.Message, userInput string) string
 
-// Config tunes an [Agent]. The zero value works: no iteration limit, the
-// default compaction threshold and no [Interceptor].
+// Config tunes an [Agent]. Model is required. The other fields have working
+// zero values: no iteration limit, the default compaction threshold, no
+// [Interceptor] and [llm.EffortOff].
 type Config struct {
+	// Model is the id of the model the agent starts with. [New] looks up its
+	// details, and [Agent.ChangeModel] replaces it. Required.
+	Model string
+	// Effort is the reasoning effort the agent starts with. Empty means
+	// [llm.EffortOff]. [Agent.ChangeEffort] replaces it.
+	Effort llm.Effort
 	// MaxIterations caps the model/tool rounds in one [Agent.Process] call, after
 	// which it returns [ErrMaxIterations]. Zero means no limit.
 	MaxIterations int

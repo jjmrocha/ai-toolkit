@@ -19,129 +19,143 @@ func TestNew(t *testing.T) {
 	}{
 		{
 			name:        "missing provider",
-			cfg:         Config{Model: "openai/gpt-4o"},
+			cfg:         Config{},
 			expectedErr: ErrMissingProvider,
 		},
 		{
-			name:        "missing model",
-			cfg:         Config{Provider: ProviderOpenRouter},
-			expectedErr: ErrMissingModel,
-		},
-		{
 			name:        "unsupported provider",
-			cfg:         Config{Provider: "bogus", Model: "openai/gpt-4o"},
+			cfg:         Config{Provider: "bogus"},
 			expectedErr: ErrUnsupportedProvider,
 		},
 		{
 			name:        "provider construction error propagates",
-			cfg:         Config{Provider: ProviderOpenRouter, Model: "openai/gpt-4o"},
+			cfg:         Config{Provider: ProviderOpenRouter},
 			expectedErr: ErrMissingAPIKey,
-		},
-		{
-			name:        "unknown effort is rejected",
-			cfg:         Config{Provider: ProviderOllama, Model: "llama3.2", Effort: "ultra"},
-			expectedErr: ErrInvalidEffort,
 		},
 	}
 
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// when
-			result, err := New(t.Context(), tc.cfg)
+			result, err := New(tc.cfg)
 			// then
 			assert.Nil(t, result)
 			assert.ErrorIs(t, err, tc.expectedErr)
 		})
 	}
 
-	t.Run("returns the provider error when the model info cannot be fetched", func(t *testing.T) {
+	t.Run("sends no request to the provider", func(t *testing.T) {
 		// given
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
+		requests := 0
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			requests++
 		}))
 		t.Cleanup(server.Close)
-		cfg := Config{Provider: ProviderOllama, Model: "llama3.2", BaseURL: server.URL}
+		cfg := Config{Provider: ProviderOllama, BaseURL: server.URL}
 		// when
-		result, err := New(t.Context(), cfg)
-		// then
-		assert.Nil(t, result)
-		assert.ErrorIs(t, err, ErrModelNotFound)
-	})
-
-	t.Run("valid openrouter config returns a configured LLM", func(t *testing.T) {
-		// given
-		expected := &ModelInfo{Provider: ProviderOpenRouter, Name: "openai/gpt-4o", ContextSize: 128000}
-		url := newModelInfoServer(t, `{"data":[{"id":"openai/gpt-4o","context_length":128000}]}`)
-		cfg := Config{Provider: ProviderOpenRouter, Model: "openai/gpt-4o", APIKey: "sk-test", BaseURL: url}
-		// when
-		result, err := New(t.Context(), cfg)
+		result, err := New(cfg)
 		// then
 		require.NoError(t, err)
-		require.NotNil(t, result)
-		assert.Equal(t, "openai/gpt-4o", result.CurrentModel())
-		assert.Equal(t, EffortOff, result.Effort())
-		assert.Equal(t, []string{"openai/gpt-4o"}, result.AvailableModels())
-		assert.Equal(t, expected, result.ModelInfo())
-	})
-
-	t.Run("valid ollama config returns a configured LLM without an API key", func(t *testing.T) {
-		// given
-		expected := &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}
-		url := newModelInfoServer(t, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
-		cfg := Config{Provider: ProviderOllama, Model: "llama3.2", BaseURL: url}
-		// when
-		result, err := New(t.Context(), cfg)
-		// then
-		require.NoError(t, err)
-		require.NotNil(t, result)
-		assert.Equal(t, "llama3.2", result.CurrentModel())
-		assert.Equal(t, EffortOff, result.Effort())
-		assert.Equal(t, []string{"llama3.2"}, result.AvailableModels())
-		assert.Equal(t, expected, result.ModelInfo())
-	})
-
-	t.Run("valid anthropic config returns a configured LLM", func(t *testing.T) {
-		// given
-		expected := &ModelInfo{Provider: ProviderAnthropic, Name: "claude-opus-4-8", ContextSize: 1000000, Capabilities: Capabilities{Tools: true}}
-		url := newModelInfoServer(t, `{"id":"claude-opus-4-8","max_input_tokens":1000000}`)
-		cfg := Config{Provider: ProviderAnthropic, Model: "claude-opus-4-8", APIKey: "sk-test", BaseURL: url}
-		// when
-		result, err := New(t.Context(), cfg)
-		// then
-		require.NoError(t, err)
-		require.NotNil(t, result)
-		assert.Equal(t, "claude-opus-4-8", result.CurrentModel())
-		assert.Equal(t, EffortOff, result.Effort())
-		assert.Equal(t, []string{"claude-opus-4-8"}, result.AvailableModels())
-		assert.Equal(t, expected, result.ModelInfo())
-	})
-
-	t.Run("seeds Models with the active model when it is absent", func(t *testing.T) {
-		// given
-		url := newModelInfoServer(t, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
-		cfg := Config{Provider: ProviderOllama, Model: "llama3.2", Models: []string{"other"}, BaseURL: url}
-		// when
-		result, err := New(t.Context(), cfg)
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, []string{"llama3.2", "other"}, result.AvailableModels())
-		_, err = result.ChangeModel(t.Context(), "llama3.2")
-		assert.NoError(t, err)
-	})
-
-	t.Run("does not duplicate the active model when Models already lists it", func(t *testing.T) {
-		// given
-		url := newModelInfoServer(t, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
-		cfg := Config{Provider: ProviderOllama, Model: "llama3.2", Models: []string{"llama3.2", "other"}, BaseURL: url}
-		// when
-		result, err := New(t.Context(), cfg)
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, []string{"llama3.2", "other"}, result.AvailableModels())
+		assert.NotNil(t, result)
+		assert.Zero(t, requests)
 	})
 }
 
 func TestLLMChat(t *testing.T) {
+	t.Run("sends the request's model, effort, messages and tools to the provider", func(t *testing.T) {
+		// given
+		var (
+			gotModel    string
+			gotEffort   Effort
+			gotMessages []Message
+			gotTools    []Tool
+		)
+		messages := []Message{UserMessage{Content: "hi"}}
+		tools := []Tool{{Name: "read"}}
+		llm := &LLM{provider: fakeProvider{
+			chatFunc: func(_ context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {
+				gotModel, gotEffort, gotMessages, gotTools = model, effort, messages, tools
+				return &AssistantMessage{}, nil
+			},
+		}}
+		// when
+		_, err := llm.Chat(t.Context(), ChatRequest{Model: "m1", Effort: EffortMax, Messages: messages, Tools: tools})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "m1", gotModel)
+		assert.Equal(t, EffortMax, gotEffort)
+		assert.Equal(t, messages, gotMessages)
+		assert.Equal(t, tools, gotTools)
+	})
+
+	t.Run("returns the reply with the model and effort the request named", func(t *testing.T) {
+		// given
+		expected := &AssistantMessage{Content: "hello", Model: "m1", Effort: EffortLow}
+		llm := &LLM{provider: fakeProvider{
+			chatFunc: func(context.Context, string, Effort, []Message, []Tool) (*AssistantMessage, error) {
+				return &AssistantMessage{Content: "hello"}, nil
+			},
+		}}
+		// when
+		result, err := llm.Chat(t.Context(), ChatRequest{Model: "m1", Effort: EffortLow})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("treats an empty effort as EffortOff", func(t *testing.T) {
+		// given
+		var gotEffort Effort
+		llm := &LLM{provider: fakeProvider{
+			chatFunc: func(_ context.Context, _ string, effort Effort, _ []Message, _ []Tool) (*AssistantMessage, error) {
+				gotEffort = effort
+				return &AssistantMessage{}, nil
+			},
+		}}
+		// when
+		result, err := llm.Chat(t.Context(), ChatRequest{Model: "m1"})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, EffortOff, gotEffort)
+		assert.Equal(t, EffortOff, result.Effort)
+	})
+
+	errorCases := []struct {
+		name        string
+		request     ChatRequest
+		expectedErr error
+	}{
+		{
+			name:        "missing model",
+			request:     ChatRequest{Effort: EffortLow},
+			expectedErr: ErrMissingModel,
+		},
+		{
+			name:        "unknown effort",
+			request:     ChatRequest{Model: "m1", Effort: "ultra"},
+			expectedErr: ErrInvalidEffort,
+		},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name+" is rejected without a request", func(t *testing.T) {
+			// given
+			requests := 0
+			llm := &LLM{provider: fakeProvider{
+				chatFunc: func(context.Context, string, Effort, []Message, []Tool) (*AssistantMessage, error) {
+					requests++
+					return &AssistantMessage{}, nil
+				},
+			}}
+			// when
+			result, err := llm.Chat(t.Context(), tc.request)
+			// then
+			assert.Nil(t, result)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Zero(t, requests)
+		})
+	}
+
 	t.Run("propagates the provider error", func(t *testing.T) {
 		// given
 		expectedErr := errors.New("boom")
@@ -151,193 +165,81 @@ func TestLLMChat(t *testing.T) {
 			},
 		}}
 		// when
-		result, err := llm.Chat(t.Context(), nil, nil)
+		result, err := llm.Chat(t.Context(), ChatRequest{Model: "m1"})
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, expectedErr)
-	})
-
-	t.Run("sends the current model and effort to the provider", func(t *testing.T) {
-		// given
-		var (
-			gotModel  string
-			gotEffort Effort
-		)
-		llm := &LLM{
-			effort:    EffortMax,
-			modelInfo: ModelInfo{Name: "m1"},
-			provider: fakeProvider{
-				chatFunc: func(_ context.Context, model string, effort Effort, _ []Message, _ []Tool) (*AssistantMessage, error) {
-					gotModel, gotEffort = model, effort
-					return &AssistantMessage{}, nil
-				},
-			},
-		}
-		// when
-		_, err := llm.Chat(t.Context(), nil, nil)
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, "m1", gotModel)
-		assert.Equal(t, EffortMax, gotEffort)
 	})
 }
 
 func TestLLMModelInfo(t *testing.T) {
-	t.Run("returns the info fetched when the client was created", func(t *testing.T) {
+	t.Run("returns the info the provider reports, keyed by model id", func(t *testing.T) {
 		// given
-		expected := &ModelInfo{Provider: ProviderOllama, Name: "m1", ContextSize: 1000, Capabilities: Capabilities{Tools: true}}
-		llm := &LLM{modelInfo: ModelInfo{Provider: ProviderOllama, Name: "m1", ContextSize: 1000, Capabilities: Capabilities{Tools: true}}}
+		expected := map[string]*ModelInfo{
+			"m1": {Name: "m1", ContextSize: 1000},
+			"m2": {Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Tools: true}},
+		}
+		llm := &LLM{provider: fakeProvider{
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				return expected[model], nil
+			},
+		}}
 		// when
-		result := llm.ModelInfo()
+		result, err := llm.ModelInfo(t.Context(), []string{"m1", "m2"})
 		// then
+		require.NoError(t, err)
 		assert.Equal(t, expected, result)
 	})
 
-	t.Run("returns a copy that callers cannot use to change the stored info", func(t *testing.T) {
+	t.Run("reads the info from a real provider response", func(t *testing.T) {
 		// given
-		expected := &ModelInfo{Name: "m1", ContextSize: 1000}
-		llm := &LLM{modelInfo: ModelInfo{Name: "m1", ContextSize: 1000}}
-		llm.ModelInfo().ContextSize = 1
-		// when
-		result := llm.ModelInfo()
-		// then
-		assert.Equal(t, expected, result)
-	})
-}
-
-func TestLLMCurrentModel(t *testing.T) {
-	t.Run("returns the name of the current model", func(t *testing.T) {
-		// given
-		llm := &LLM{modelInfo: ModelInfo{Name: "m1"}}
-		// when
-		result := llm.CurrentModel()
-		// then
-		assert.Equal(t, "m1", result)
-	})
-}
-
-func TestLLMAvailableModels(t *testing.T) {
-	t.Run("returns the configured model list", func(t *testing.T) {
-		// given
-		expected := []string{"m1", "m2"}
-		llm := &LLM{models: expected}
-		// when
-		result := llm.AvailableModels()
-		// then
-		assert.Equal(t, expected, result)
-	})
-
-	t.Run("returns a copy the caller cannot use to widen the list", func(t *testing.T) {
-		// given
-		models := []string{"llama3.2", "other"}
+		expected := map[string]*ModelInfo{"llama3.2": {Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}}
 		url := newModelInfoServer(t, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
-		client, err := New(t.Context(), Config{Provider: ProviderOllama, Model: "llama3.2", Models: models, BaseURL: url})
+		llm, err := New(Config{Provider: ProviderOllama, BaseURL: url})
 		require.NoError(t, err)
-		client.AvailableModels()[0] = "x"
-		models[1] = "y"
 		// when
-		_, err = client.ChangeModel(t.Context(), "x")
-		// then
-		assert.ErrorIs(t, err, ErrModelNotFound)
-		assert.Equal(t, []string{"llama3.2", "other"}, client.AvailableModels())
-	})
-}
-
-func TestLLMChangeModel(t *testing.T) {
-	t.Run("switches to a configured model via the provider and returns its info", func(t *testing.T) {
-		// given
-		var changed string
-		expected := &ModelInfo{Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Images: true}}
-		llm := &LLM{
-			models:    []string{"m1", "m2"},
-			modelInfo: ModelInfo{Name: "m1", ContextSize: 1000},
-			provider: fakeProvider{
-				modelInfoFunc: func(_ context.Context, m string) (*ModelInfo, error) {
-					changed = m
-					return &ModelInfo{Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Images: true}}, nil
-				},
-			},
-		}
-		// when
-		result, err := llm.ChangeModel(t.Context(), "m2")
+		result, err := llm.ModelInfo(t.Context(), []string{"llama3.2"})
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, "m2", changed)
 		assert.Equal(t, expected, result)
-		assert.Equal(t, expected, llm.ModelInfo())
 	})
 
-	t.Run("keeps the current info when the provider fails", func(t *testing.T) {
+	t.Run("returns an empty map for no models", func(t *testing.T) {
 		// given
-		expectedErr := errors.New("boom")
-		expected := &ModelInfo{Name: "m1", ContextSize: 1000}
-		llm := &LLM{
-			models:    []string{"m1", "m2"},
-			modelInfo: ModelInfo{Name: "m1", ContextSize: 1000},
-			provider: fakeProvider{
-				modelInfoFunc: func(context.Context, string) (*ModelInfo, error) {
-					return nil, expectedErr
-				},
-			},
-		}
+		llm := &LLM{provider: fakeProvider{}}
 		// when
-		result, err := llm.ChangeModel(t.Context(), "m2")
+		result, err := llm.ModelInfo(t.Context(), nil)
 		// then
-		assert.Nil(t, result)
-		assert.ErrorIs(t, err, expectedErr)
-		assert.Equal(t, expected, llm.ModelInfo())
+		require.NoError(t, err)
+		assert.Empty(t, result)
+		assert.NotNil(t, result)
 	})
 
-	t.Run("returns ErrMissingModel when model is empty", func(t *testing.T) {
+	t.Run("returns ErrMissingModel for an empty id", func(t *testing.T) {
 		// given
-		llm := &LLM{models: []string{"m1"}}
+		llm := &LLM{provider: fakeProvider{
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				return &ModelInfo{Name: model}, nil
+			},
+		}}
 		// when
-		result, err := llm.ChangeModel(t.Context(), "")
+		result, err := llm.ModelInfo(t.Context(), []string{"m1", ""})
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrMissingModel)
 	})
 
-	t.Run("returns ErrModelNotFound when model is not in the configured list", func(t *testing.T) {
+	t.Run("returns the provider error and no map when a lookup fails", func(t *testing.T) {
 		// given
-		llm := &LLM{models: []string{"m1"}}
+		url := newModelInfoServer(t, `{"data":[{"id":"openai/gpt-4o","context_length":128000}]}`)
+		llm, err := New(Config{Provider: ProviderOpenRouter, APIKey: "sk-test", BaseURL: url})
+		require.NoError(t, err)
 		// when
-		result, err := llm.ChangeModel(t.Context(), "m2")
+		result, err := llm.ModelInfo(t.Context(), []string{"openai/gpt-4o", "unknown/model"})
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrModelNotFound)
-	})
-}
-
-func TestLLMChangeEffort(t *testing.T) {
-	t.Run("sets the effort for later requests", func(t *testing.T) {
-		// given
-		llm := &LLM{effort: EffortOff}
-		// when
-		err := llm.ChangeEffort(EffortMax)
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, EffortMax, llm.Effort())
-	})
-
-	t.Run("treats an empty effort as EffortOff", func(t *testing.T) {
-		// given
-		llm := &LLM{effort: EffortMax}
-		// when
-		err := llm.ChangeEffort("")
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, EffortOff, llm.Effort())
-	})
-
-	t.Run("returns ErrInvalidEffort and leaves the effort alone", func(t *testing.T) {
-		// given
-		llm := &LLM{effort: EffortLow}
-		// when
-		err := llm.ChangeEffort(Effort("bogus"))
-		// then
-		assert.ErrorIs(t, err, ErrInvalidEffort)
-		assert.Equal(t, EffortLow, llm.Effort())
+		assert.ErrorContains(t, err, "unknown/model")
 	})
 }
 

@@ -17,14 +17,14 @@ import (
 func TestNewOpenRouter(t *testing.T) {
 	t.Run("returns error when API key is missing", func(t *testing.T) {
 		// when
-		_, err := newOpenRouter(Config{Model: "openai/gpt-4o"})
+		_, err := newOpenRouter(Config{})
 		// then
 		assert.ErrorIs(t, err, ErrMissingAPIKey)
 	})
 
 	t.Run("applies the default base URL when none is provided", func(t *testing.T) {
 		// when
-		result, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o"})
+		result, err := newOpenRouter(Config{APIKey: "sk-test"})
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, openrouterBaseURL, result.client.BaseURL)
@@ -109,7 +109,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o", BaseURL: server.URL, MaxTokens: 256})
+		o, err := newOpenRouter(Config{APIKey: "sk-test", BaseURL: server.URL, MaxTokens: 256})
 		require.NoError(t, err)
 		// when
 		_, err = o.chat(t.Context(), "openai/gpt-4o", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
@@ -142,7 +142,7 @@ func TestOpenRouterChat(t *testing.T) {
 			writeSSE(t, w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o", BaseURL: server.URL})
+		o, err := newOpenRouter(Config{APIKey: "sk-test", BaseURL: server.URL})
 		require.NoError(t, err)
 		// when
 		_, err = o.chat(t.Context(), "openai/gpt-4o", EffortMax, []Message{UserMessage{Content: "Hi"}}, nil)
@@ -499,7 +499,7 @@ func newTestProvider(t testing.TB, handler http.HandlerFunc) *openrouter {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	o, err := newOpenRouter(Config{APIKey: "sk-test", Model: "openai/gpt-4o", BaseURL: server.URL})
+	o, err := newOpenRouter(Config{APIKey: "sk-test", BaseURL: server.URL})
 	if err != nil {
 		t.Fatalf("newOpenRouter: unexpected error: %v", err)
 	}

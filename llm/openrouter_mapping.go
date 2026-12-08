@@ -67,7 +67,7 @@ func toORToolCalls(calls []ToolCall) ([]orToolCall, error) {
 
 		toolCall := orToolCall{
 			ID:   call.ID,
-			Type: typeFunction,
+			Type: "function",
 			Function: orToolCallFunction{
 				Name:      call.Name,
 				Arguments: string(args),
@@ -95,7 +95,7 @@ func toORTools(tools []Tool) []orTool {
 
 	return fn.Map(tools, func(t Tool) orTool {
 		return orTool{
-			Type: typeFunction,
+			Type: "function",
 			Function: orToolFunction{
 				Name:        t.Name,
 				Description: t.Description,

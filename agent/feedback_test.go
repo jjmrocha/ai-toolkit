@@ -131,7 +131,7 @@ func TestNopFeedback(t *testing.T) {
 	t.Run("an embedding type receives the events it overrides", func(t *testing.T) {
 		// given
 		counter := &compactionFailureCounter{}
-		agt := failingCompactionAgent(counter)
+		agt := failingCompactionAgent(t, counter)
 		// when
 		err := agt.CompactContext(t.Context())
 		// then

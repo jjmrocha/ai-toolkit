@@ -2,8 +2,8 @@ package llm
 
 // Effort sets how much the model reasons ("thinks") before it answers. The
 // values are relative levels: each provider maps them onto its own scale, so
-// the same Effort is sent as different values to different providers. [New]
-// and [LLM.ChangeEffort] treat an empty Effort as [EffortOff].
+// the same Effort is sent as different values to different providers.
+// [LLM.Chat] treats an empty Effort as [EffortOff].
 type Effort string
 
 const (
@@ -18,6 +18,13 @@ const (
 	// EffortMax requests the most reasoning the provider allows.
 	EffortMax Effort = "max"
 )
+
+// Validate returns [ErrInvalidEffort] when e is not a known level. An empty e
+// is valid, and means [EffortOff].
+func (e Effort) Validate() error {
+	_, err := e.validated()
+	return err
+}
 
 func (e Effort) validated() (Effort, error) {
 	switch e {

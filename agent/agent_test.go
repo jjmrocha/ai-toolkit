@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -12,40 +13,59 @@ import (
 	"github.com/jjmrocha/ai-toolkit/llm"
 	"github.com/jjmrocha/ai-toolkit/skills"
 	"github.com/jjmrocha/ai-toolkit/tools"
+	"github.com/jjmrocha/go-algo/fn"
 	"github.com/jjmrocha/go-algo/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+const testModel = "test-model"
+
 type fakeLLM struct {
 	replies   []*llm.AssistantMessage
 	chatErr   error
 	info      *llm.ModelInfo
+	infoErr   error
 	chatCalls int
 	calls     [][]llm.Message
 	toolLists [][]llm.Tool
+	requests  []llm.ChatRequest
 }
 
-func (f *fakeLLM) Chat(_ context.Context, messages []llm.Message, toolList []llm.Tool) (*llm.AssistantMessage, error) {
+func (f *fakeLLM) Chat(_ context.Context, request llm.ChatRequest) (*llm.AssistantMessage, error) {
 	if f.chatErr != nil {
 		return nil, f.chatErr
 	}
-	f.calls = append(f.calls, messages)
-	f.toolLists = append(f.toolLists, toolList)
+	f.requests = append(f.requests, request)
+	f.calls = append(f.calls, request.Messages)
+	f.toolLists = append(f.toolLists, request.Tools)
 	reply := f.replies[f.chatCalls]
 	f.chatCalls++
 	return reply, nil
 }
 
-func (f *fakeLLM) ModelInfo() *llm.ModelInfo {
-	if f.info == nil {
-		return &llm.ModelInfo{}
+func (f *fakeLLM) ModelInfo(_ context.Context, models []string) (map[string]*llm.ModelInfo, error) {
+	if f.infoErr != nil {
+		return nil, f.infoErr
 	}
-	return f.info
+	infos := make(map[string]*llm.ModelInfo, len(models))
+	for _, model := range models {
+		info := llm.ModelInfo{}
+		if f.info != nil {
+			info = *f.info
+		}
+		info.Name = model
+		infos[model] = &info
+	}
+	return infos, nil
 }
 
-func agentWithLLM(m Model, fb Feedback, cfg Config) *Agent {
-	agt, _ := New(cfg, m)
+func agentWithLLM(t testing.TB, m Model, fb Feedback, cfg Config) *Agent {
+	t.Helper()
+
+	cfg.Model = cmp.Or(cfg.Model, testModel)
+	agt, err := New(t.Context(), cfg, m)
+	require.NoError(t, err)
 	agt.SetFeedback(fb)
 
 	return agt
@@ -136,7 +156,8 @@ func (f *recordingFeedback) SessionResumed(sessionID string) {
 func mustNewTestAgent(t testing.TB, cfg Config, fb Feedback) *Agent {
 	t.Helper()
 
-	agt, err := New(cfg, &fakeLLM{})
+	cfg.Model = cmp.Or(cfg.Model, testModel)
+	agt, err := New(t.Context(), cfg, &fakeLLM{})
 	if err != nil {
 		t.Fatalf("New(%+v): unexpected error: %v", cfg, err)
 	}
@@ -149,7 +170,7 @@ func mustNewTestAgent(t testing.TB, cfg Config, fb Feedback) *Agent {
 func TestNew(t *testing.T) {
 	t.Run("propagates ErrNoLLM when llm is nil", func(t *testing.T) {
 		// when
-		result, err := New(Config{}, nil)
+		result, err := New(t.Context(), Config{Model: testModel}, nil)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrNoLLM)
@@ -157,7 +178,7 @@ func TestNew(t *testing.T) {
 
 	t.Run("returns ErrInvalidThreshold when the percent is negative", func(t *testing.T) {
 		// when
-		result, err := New(Config{CompactionThresholdPercent: -1}, &fakeLLM{})
+		result, err := New(t.Context(), Config{Model: testModel, CompactionThresholdPercent: -1}, &fakeLLM{})
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrInvalidThreshold)
@@ -165,7 +186,7 @@ func TestNew(t *testing.T) {
 
 	t.Run("returns ErrInvalidThreshold when the percent exceeds one hundred", func(t *testing.T) {
 		// when
-		result, err := New(Config{CompactionThresholdPercent: 101}, &fakeLLM{})
+		result, err := New(t.Context(), Config{Model: testModel, CompactionThresholdPercent: 101}, &fakeLLM{})
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrInvalidThreshold)
@@ -173,7 +194,7 @@ func TestNew(t *testing.T) {
 
 	t.Run("uses 85 percent when the threshold percent is zero", func(t *testing.T) {
 		// when
-		result, err := New(Config{}, &fakeLLM{})
+		result, err := New(t.Context(), Config{Model: testModel}, &fakeLLM{})
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, 85, result.config.CompactionThresholdPercent)
@@ -182,7 +203,7 @@ func TestNew(t *testing.T) {
 	t.Run("succeeds for percents within range", func(t *testing.T) {
 		for _, pct := range []int{0, 50, 100} {
 			// when
-			result, err := New(Config{CompactionThresholdPercent: pct}, &fakeLLM{})
+			result, err := New(t.Context(), Config{Model: testModel, CompactionThresholdPercent: pct}, &fakeLLM{})
 			// then
 			require.NoError(t, err, "pct=%d", pct)
 			assert.NotNil(t, result, "pct=%d", pct)
@@ -195,7 +216,7 @@ func TestNew(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "hello"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt, err := New(Config{}, fake)
+		agt, err := New(t.Context(), Config{Model: testModel}, fake)
 		require.NoError(t, err)
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
@@ -203,6 +224,179 @@ func TestNew(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "hello", result.Content)
+	})
+	t.Run("starts with the configured model and effort", func(t *testing.T) {
+		// given
+		expected := &llm.ModelInfo{Name: "m1", ContextSize: 1000}
+		fake := &fakeLLM{info: &llm.ModelInfo{ContextSize: 1000}}
+		// when
+		result, err := New(t.Context(), Config{Model: "m1", Effort: llm.EffortMax}, fake)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result.ModelInfo())
+		assert.Equal(t, llm.EffortMax, result.Effort())
+	})
+
+	t.Run("treats an empty effort as EffortOff", func(t *testing.T) {
+		// when
+		result, err := New(t.Context(), Config{Model: testModel}, &fakeLLM{})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, llm.EffortOff, result.Effort())
+	})
+
+	errorCases := []struct {
+		name        string
+		cfg         Config
+		fake        *fakeLLM
+		expectedErr error
+	}{
+		{
+			name:        "returns ErrMissingModel when the model is empty",
+			cfg:         Config{},
+			fake:        &fakeLLM{},
+			expectedErr: llm.ErrMissingModel,
+		},
+		{
+			name:        "returns ErrInvalidEffort for an unknown effort",
+			cfg:         Config{Model: testModel, Effort: "ultra"},
+			fake:        &fakeLLM{},
+			expectedErr: llm.ErrInvalidEffort,
+		},
+		{
+			name:        "returns the lookup error when the model is unknown",
+			cfg:         Config{Model: "unknown"},
+			fake:        &fakeLLM{infoErr: llm.ErrModelNotFound},
+			expectedErr: llm.ErrModelNotFound,
+		},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// when
+			result, err := New(t.Context(), tc.cfg, tc.fake)
+			// then
+			assert.Nil(t, result)
+			assert.ErrorIs(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestModelInfo(t *testing.T) {
+	t.Run("returns the details of the current model", func(t *testing.T) {
+		// given
+		expected := &llm.ModelInfo{Provider: llm.ProviderOllama, Name: testModel, ContextSize: 1000}
+		fake := &fakeLLM{info: &llm.ModelInfo{Provider: llm.ProviderOllama, ContextSize: 1000}}
+		agt := agentWithLLM(t, fake, NopFeedback{}, Config{})
+		// when
+		result := agt.ModelInfo()
+		// then
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("returns a copy the caller cannot use to change the details", func(t *testing.T) {
+		// given
+		expected := &llm.ModelInfo{Name: testModel, ContextSize: 1000}
+		agt := agentWithLLM(t, &fakeLLM{info: &llm.ModelInfo{ContextSize: 1000}}, NopFeedback{}, Config{})
+		agt.ModelInfo().ContextSize = 1
+		// when
+		result := agt.ModelInfo()
+		// then
+		assert.Equal(t, expected, result)
+	})
+}
+
+func TestEffort(t *testing.T) {
+	t.Run("returns the current effort", func(t *testing.T) {
+		// given
+		agt := agentWithLLM(t, &fakeLLM{}, NopFeedback{}, Config{Effort: llm.EffortLow})
+		// when
+		result := agt.Effort()
+		// then
+		assert.Equal(t, llm.EffortLow, result)
+	})
+}
+
+func TestChangeModel(t *testing.T) {
+	t.Run("returns the new model's details and uses it from the next turn", func(t *testing.T) {
+		// given
+		expected := &llm.ModelInfo{Name: "m2", ContextSize: 2000}
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
+		agt := agentWithLLM(t, fake, NopFeedback{}, Config{Model: "m1"})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		fake.info = &llm.ModelInfo{ContextSize: 2000}
+		// when
+		result, err := agt.ChangeModel(t.Context(), "m2")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+		assert.Equal(t, expected, agt.ModelInfo())
+		_, err = agt.Process(t.Context(), "hi")
+		require.NoError(t, err)
+		assert.Equal(t, "m2", fake.requests[0].Model)
+	})
+
+	t.Run("keeps the current model when the lookup fails", func(t *testing.T) {
+		// given
+		expected := &llm.ModelInfo{Name: "m1"}
+		fake := &fakeLLM{}
+		agt := agentWithLLM(t, fake, NopFeedback{}, Config{Model: "m1"})
+		fake.infoErr = llm.ErrModelNotFound
+		// when
+		result, err := agt.ChangeModel(t.Context(), "unknown")
+		// then
+		assert.Nil(t, result)
+		assert.ErrorIs(t, err, llm.ErrModelNotFound)
+		assert.Equal(t, expected, agt.ModelInfo())
+	})
+
+	t.Run("returns ErrMissingModel and keeps the current model when the model is empty", func(t *testing.T) {
+		// given
+		expected := &llm.ModelInfo{Name: "m1"}
+		agt := agentWithLLM(t, &fakeLLM{}, NopFeedback{}, Config{Model: "m1"})
+		// when
+		result, err := agt.ChangeModel(t.Context(), "")
+		// then
+		assert.Nil(t, result)
+		assert.ErrorIs(t, err, llm.ErrMissingModel)
+		assert.Equal(t, expected, agt.ModelInfo())
+	})
+}
+
+func TestChangeEffort(t *testing.T) {
+	t.Run("uses the new effort from the next turn", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
+		agt := agentWithLLM(t, fake, NopFeedback{}, Config{Effort: llm.EffortLow})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		err := agt.ChangeEffort(llm.EffortMax)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, llm.EffortMax, agt.Effort())
+		_, err = agt.Process(t.Context(), "hi")
+		require.NoError(t, err)
+		assert.Equal(t, llm.EffortMax, fake.requests[0].Effort)
+	})
+
+	t.Run("treats an empty effort as EffortOff", func(t *testing.T) {
+		// given
+		agt := agentWithLLM(t, &fakeLLM{}, NopFeedback{}, Config{Effort: llm.EffortMax})
+		// when
+		err := agt.ChangeEffort("")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, llm.EffortOff, agt.Effort())
+	})
+
+	t.Run("returns ErrInvalidEffort and keeps the current effort", func(t *testing.T) {
+		// given
+		agt := agentWithLLM(t, &fakeLLM{}, NopFeedback{}, Config{Effort: llm.EffortLow})
+		// when
+		err := agt.ChangeEffort("ultra")
+		// then
+		assert.ErrorIs(t, err, llm.ErrInvalidEffort)
+		assert.Equal(t, llm.EffortLow, agt.Effort())
 	})
 }
 
@@ -253,7 +447,7 @@ func TestStartSession(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -270,7 +464,7 @@ func TestStartSession(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "hi"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -289,7 +483,7 @@ func TestStartSession(t *testing.T) {
 		require.NoError(t, first.Add(llm.Tool{Name: "first"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
 		second := tools.NewToolBox()
 		require.NoError(t, second.Add(llm.Tool{Name: "second"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: first})
 		// when
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: second})
@@ -307,7 +501,7 @@ func TestStartSession(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "hi"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "be terse", Skills: skillCollection(t)})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -324,7 +518,7 @@ func TestStartSession(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "hi"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "be terse", Skills: skills.NewCollection()})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -351,7 +545,7 @@ func TestStartSession(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "hi"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", Skills: skillCollection(t)})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -388,7 +582,7 @@ func TestStartSession(t *testing.T) {
 			llm.ToolMessage{ToolCallID: "c1", ToolName: "echo", Content: "hi"},
 			llm.AssistantMessage{Content: "said hi"},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", Messages: restored})
 		// when
 		_, err := agt.Process(t.Context(), "again")
@@ -411,7 +605,7 @@ func TestStartSession(t *testing.T) {
 			llm.UserMessage{Content: "hi"},
 			llm.AssistantMessage{Content: "hello"},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "new prompt", Messages: restored})
 		// when
 		_, err := agt.Process(t.Context(), "")
@@ -461,7 +655,7 @@ func TestResetSession(t *testing.T) {
 			llm.UserMessage{Content: "hi"},
 			llm.AssistantMessage{Content: "hello"},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", Messages: restored})
 		// when
 		err := agt.ResetSession()
@@ -524,7 +718,7 @@ func TestMessages(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		_, err := agt.Process(t.Context(), "hi")
 		require.NoError(t, err)
@@ -547,7 +741,7 @@ func TestMessages(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "done"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		result := agt.Messages()
@@ -575,7 +769,7 @@ func TestMessages(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "hello"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		source := agentWithLLM(first, &recordingFeedback{}, Config{})
+		source := agentWithLLM(t, first, &recordingFeedback{}, Config{})
 		source.StartSession(SessionConfig{Prompt: "old prompt"})
 		_, err := source.Process(t.Context(), "hi")
 		require.NoError(t, err)
@@ -583,7 +777,7 @@ func TestMessages(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "welcome back"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		target := agentWithLLM(second, &recordingFeedback{}, Config{})
+		target := agentWithLLM(t, second, &recordingFeedback{}, Config{})
 		// when
 		target.StartSession(SessionConfig{Prompt: "new prompt", Messages: source.Messages()})
 		// then
@@ -677,8 +871,10 @@ func TestSessionID(t *testing.T) {
 	})
 }
 
-func failingCompactionAgent(fb Feedback) *Agent {
-	agt := agentWithLLM(&fakeLLM{chatErr: errors.New("boom")}, fb, Config{})
+func failingCompactionAgent(t testing.TB, fb Feedback) *Agent {
+	t.Helper()
+
+	agt := agentWithLLM(t, &fakeLLM{chatErr: errors.New("boom")}, fb, Config{})
 	agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
 		llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
 		llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
@@ -715,6 +911,28 @@ func TestSetFeedback(t *testing.T) {
 }
 
 func TestProcess(t *testing.T) {
+	t.Run("names the agent's model and effort on every model call of the round", func(t *testing.T) {
+		// given
+		expected := []llm.ChatRequest{
+			{Model: "m1", Effort: llm.EffortMedium},
+			{Model: "m1", Effort: llm.EffortMedium},
+		}
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{
+			{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "missing"}}},
+			{Content: "done"},
+		}}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "m1", Effort: llm.EffortMedium})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		_, err := agt.Process(t.Context(), "hi")
+		// then
+		require.NoError(t, err)
+		result := fn.Map(fake.requests, func(r llm.ChatRequest) llm.ChatRequest {
+			return llm.ChatRequest{Model: r.Model, Effort: r.Effort}
+		})
+		assert.Equal(t, expected, result)
+	})
+
 	t.Run("returns ErrNoSession when no session has started", func(t *testing.T) {
 		// given
 		agt := mustNewTestAgent(t, Config{}, &recordingFeedback{})
@@ -745,7 +963,7 @@ func TestProcess(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -762,7 +980,7 @@ func TestProcess(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "cut short", StopReason: "max_tokens"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -779,7 +997,7 @@ func TestProcess(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		expected := 80
 		// when
@@ -801,7 +1019,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -826,7 +1044,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -849,7 +1067,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -872,7 +1090,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		expected := []int{4, 8, 2}
 		// when
@@ -894,7 +1112,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -916,7 +1134,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -932,7 +1150,7 @@ func TestProcess(t *testing.T) {
 			replies: []*llm.AssistantMessage{{Content: "done"}},
 			info:    &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -956,7 +1174,7 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) {
 			return "ok", nil
 		}))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -983,7 +1201,7 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, tb.Add(llm.Tool{Name: "boom"}, func(context.Context, map[string]any) (string, error) {
 			return "", errors.New("nope")
 		}))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -1012,7 +1230,7 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) {
 			return "ok", nil
 		}))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		_, err := agt.Process(t.Context(), "hi")
@@ -1032,7 +1250,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{MaxIterations: 2})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{MaxIterations: 2})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -1044,7 +1262,7 @@ func TestProcess(t *testing.T) {
 	t.Run("propagates an error from the model", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{chatErr: errors.New("boom")}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -1064,7 +1282,7 @@ func TestProcess(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 90})
+		agt := agentWithLLM(t, fake, fb, Config{CompactionThresholdPercent: 90})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		_, err := agt.Process(t.Context(), "u1")
 		require.NoError(t, err)
@@ -1095,7 +1313,7 @@ func TestProcess(t *testing.T) {
 		}
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
-		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 90})
+		agt := agentWithLLM(t, fake, fb, Config{CompactionThresholdPercent: 90})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		_, err := agt.Process(t.Context(), "u1")
 		require.NoError(t, err)
@@ -1126,7 +1344,7 @@ func TestProcess(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 90})
+		agt := agentWithLLM(t, fake, fb, Config{CompactionThresholdPercent: 90})
 		agt.StartSession(SessionConfig{Prompt: "the-session-prompt"})
 		// when
 		_, err1 := agt.Process(t.Context(), "u1")
@@ -1161,7 +1379,7 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, tb.Add(llm.Tool{Name: "boom"}, func(context.Context, map[string]any) (string, error) {
 			return "", errors.New("kaboom")
 		}))
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		// when
 		result, err := agt.Process(t.Context(), "hi")
@@ -1176,7 +1394,7 @@ func TestProcess(t *testing.T) {
 		assert.Contains(t, toolMsg.Content, "kaboom")
 	})
 
-	t.Run("compacts with the context window the model reports after a model change", func(t *testing.T) {
+	t.Run("compacts with the context window of the model set by ChangeModel", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{
@@ -1189,7 +1407,7 @@ func TestProcess(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 100000},
 		}
-		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 90})
+		agt := agentWithLLM(t, fake, fb, Config{CompactionThresholdPercent: 90})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		_, err1 := agt.Process(t.Context(), "u1")
 		_, err2 := agt.Process(t.Context(), "u2")
@@ -1198,8 +1416,10 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, err2)
 		require.NoError(t, err3)
 		fake.info = &llm.ModelInfo{ContextSize: 1000}
+		_, err := agt.ChangeModel(t.Context(), "small-model")
+		require.NoError(t, err)
 		// when
-		_, err := agt.Process(t.Context(), "u4")
+		_, err = agt.Process(t.Context(), "u4")
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, fb.events, "ContextCompacted")
@@ -1215,7 +1435,7 @@ func TestProcess(t *testing.T) {
 			info: &llm.ModelInfo{ContextSize: 0},
 		}
 		fb := &recordingFeedback{}
-		agt := agentWithLLM(fake, fb, Config{CompactionThresholdPercent: 1})
+		agt := agentWithLLM(t, fake, fb, Config{CompactionThresholdPercent: 1})
 		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
 			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
 			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
@@ -1235,7 +1455,7 @@ func TestProcess(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
 		interceptor := func(_ context.Context, _ []llm.Message, userInput string) string { return userInput + " with advice" }
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		expected := llm.UserMessage{Content: "hi with advice"}
 		// when
@@ -1250,7 +1470,7 @@ func TestProcess(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
 		interceptor := func(context.Context, []llm.Message, string) string { return "" }
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		expected := llm.UserMessage{Content: "hi"}
 		// when
@@ -1265,7 +1485,7 @@ func TestProcess(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
 		interceptor := func(_ context.Context, _ []llm.Message, userInput string) string { return userInput + " with advice" }
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		_, err := agt.Process(t.Context(), "hi")
 		require.NoError(t, err)
@@ -1290,7 +1510,7 @@ func TestProcess(t *testing.T) {
 			gotValue = ctx.Value(key)
 			return ""
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		_, err := agt.Process(ctx, "hi")
@@ -1308,7 +1528,7 @@ func TestProcess(t *testing.T) {
 			result = history
 			return ""
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		_, err := agt.Process(t.Context(), "hi")
 		require.NoError(t, err)
@@ -1327,7 +1547,7 @@ func TestProcess(t *testing.T) {
 			history[0] = llm.UserMessage{Content: "changed"}
 			return ""
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		expected := agt.Messages()[0]
 		// when
@@ -1345,7 +1565,7 @@ func TestProcess(t *testing.T) {
 			calls++
 			return "advice"
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		// when
 		_, err := agt.Process(t.Context(), "")
@@ -1369,7 +1589,7 @@ func TestProcess(t *testing.T) {
 			calls++
 			return ""
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{Interceptor: interceptor})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
 		expected := 1
 		// when
@@ -1382,6 +1602,24 @@ func TestProcess(t *testing.T) {
 }
 
 func TestCompactContext(t *testing.T) {
+	t.Run("writes the summary with the agent's model and effort", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "SUMMARY"}}}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "m1", Effort: llm.EffortLow})
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
+			llm.UserMessage{Content: "u3"}, llm.AssistantMessage{Content: "a3"},
+		}})
+		// when
+		err := agt.CompactContext(t.Context())
+		// then
+		require.NoError(t, err)
+		require.Len(t, fake.requests, 1)
+		assert.Equal(t, "m1", fake.requests[0].Model)
+		assert.Equal(t, llm.EffortLow, fake.requests[0].Effort)
+	})
+
 	t.Run("keeps the skill catalog in the system message", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{
@@ -1393,7 +1631,7 @@ func TestCompactContext(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "be terse", Skills: skillCollection(t)})
 		_, err1 := agt.Process(t.Context(), "u1")
 		_, err2 := agt.Process(t.Context(), "u2")
@@ -1419,7 +1657,7 @@ func TestCompactContext(t *testing.T) {
 			},
 			info: &llm.ModelInfo{ContextSize: 1000},
 		}
-		agt := agentWithLLM(fake, &recordingFeedback{}, Config{})
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
 			&llm.UserMessage{Content: "u1"},
 			&llm.AssistantMessage{Content: "a1"},
@@ -1442,7 +1680,7 @@ func TestCompactContext(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{}
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
 			llm.UserMessage{Content: "u1"},
 			llm.AssistantMessage{Content: "a1"},
@@ -1461,7 +1699,7 @@ func TestCompactContext(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{chatErr: errors.New("summary boom")}
-		agt := agentWithLLM(fake, fb, Config{})
+		agt := agentWithLLM(t, fake, fb, Config{})
 		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
 			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
 			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},

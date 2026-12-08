@@ -14,12 +14,12 @@ import (
 
 // Model is the chat client an [Agent] runs on. [llm.LLM] implements it.
 type Model interface {
-	// Chat sends messages to the model, offering it tools, and returns its reply.
-	Chat(ctx context.Context, messages []llm.Message, tools []llm.Tool) (*llm.AssistantMessage, error)
-	// ModelInfo returns the model's context window, which the agent uses to
-	// decide when to compact. It must not return nil. A ContextSize of 0 turns
-	// automatic compaction off.
-	ModelInfo() *llm.ModelInfo
+	// Chat sends request to the model it names and returns the reply.
+	Chat(ctx context.Context, request llm.ChatRequest) (*llm.AssistantMessage, error)
+	// ModelInfo returns the details of each model in models, keyed by model id.
+	// The agent uses the context window to decide when to compact. A ContextSize
+	// of 0 turns automatic compaction off.
+	ModelInfo(ctx context.Context, models []string) (map[string]*llm.ModelInfo, error)
 }
 
 // Agent runs a tool-calling chat loop against an LLM and holds one session's
@@ -28,6 +28,8 @@ type Model interface {
 type Agent struct {
 	config    Config
 	model     Model
+	modelInfo llm.ModelInfo
+	effort    llm.Effort
 	toolBox   *tools.ToolBox
 	skills    *skills.Collection
 	feedback  Feedback
@@ -36,11 +38,13 @@ type Agent struct {
 }
 
 // New creates an [Agent] that runs on model, usually an [llm.LLM], with
-// [NopFeedback]; use [Agent.SetFeedback] with [NewStdoutFeedback] to print
-// events. It returns [ErrNoLLM] when model is nil and [ErrInvalidThreshold]
-// when Config.CompactionThresholdPercent is outside 0 to 100. A model change
-// made on model, such as [llm.LLM.ChangeModel], applies from the next turn.
-func New(cfg Config, model Model) (*Agent, error) {
+// Config.Model and Config.Effort, and with [NopFeedback]; use
+// [Agent.SetFeedback] with [NewStdoutFeedback] to print events. It looks up
+// Config.Model's details through model, using ctx. It returns [ErrNoLLM] when
+// model is nil, [ErrInvalidThreshold] when Config.CompactionThresholdPercent is
+// outside 0 to 100, [llm.ErrMissingModel] when Config.Model is empty,
+// [llm.ErrInvalidEffort] for an unknown Config.Effort, or the lookup's error.
+func New(ctx context.Context, cfg Config, model Model) (*Agent, error) {
 	if model == nil {
 		return nil, ErrNoLLM
 	}
@@ -53,11 +57,90 @@ func New(cfg Config, model Model) (*Agent, error) {
 		cfg.CompactionThresholdPercent = defaultCompactionThresholdPercent
 	}
 
+	effort, err := validEffort(cfg.Effort)
+	if err != nil {
+		return nil, err
+	}
+
+	info, err := lookupModel(ctx, model, cfg.Model)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Agent{
-		config:   cfg,
-		model:    model,
-		feedback: NopFeedback{},
+		config:    cfg,
+		model:     model,
+		modelInfo: *info,
+		effort:    effort,
+		feedback:  NopFeedback{},
 	}, nil
+}
+
+func lookupModel(ctx context.Context, model Model, id string) (*llm.ModelInfo, error) {
+	if id == "" {
+		return nil, llm.ErrMissingModel
+	}
+
+	infos, err := model.ModelInfo(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
+
+	return infos[id], nil
+}
+
+func validEffort(e llm.Effort) (llm.Effort, error) {
+	if err := e.Validate(); err != nil {
+		return "", err
+	}
+
+	if e == "" {
+		return llm.EffortOff, nil
+	}
+
+	return e, nil
+}
+
+// ModelInfo returns the details of the model the agent uses: its provider, id,
+// context window and [llm.Capabilities]. It sends no request. Each call returns
+// a new copy.
+func (a *Agent) ModelInfo() *llm.ModelInfo {
+	info := a.modelInfo
+
+	return &info
+}
+
+// Effort returns the reasoning effort the agent uses. It is never empty.
+func (a *Agent) Effort() llm.Effort {
+	return a.effort
+}
+
+// ChangeModel looks up model's details, using ctx, and uses model from the next
+// turn. It returns the details. It returns [llm.ErrMissingModel] when model is
+// empty, or the lookup's error, and then keeps the current model.
+func (a *Agent) ChangeModel(ctx context.Context, model string) (*llm.ModelInfo, error) {
+	info, err := lookupModel(ctx, a.model, model)
+	if err != nil {
+		return nil, err
+	}
+
+	a.modelInfo = *info
+
+	return a.ModelInfo(), nil
+}
+
+// ChangeEffort uses e from the next turn. An empty e means [llm.EffortOff]. It
+// returns [llm.ErrInvalidEffort], and changes nothing, when e is not a known
+// [llm.Effort].
+func (a *Agent) ChangeEffort(e llm.Effort) error {
+	effort, err := validEffort(e)
+	if err != nil {
+		return err
+	}
+
+	a.effort = effort
+
+	return nil
 }
 
 // StartSession starts a new conversation, discarding any previous one, and must
@@ -237,7 +320,7 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		}
 
 		start := time.Now()
-		response, err := a.model.Chat(ctx, a.messages, toolList)
+		response, err := a.model.Chat(ctx, a.request(a.messages, toolList))
 		metadata.LLMDuration += time.Since(start)
 
 		if err != nil {
@@ -262,13 +345,22 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 
 func (a *Agent) compactIfNeeded(ctx context.Context) {
 	lastReply, ok := a.messages[len(a.messages)-1].(llm.AssistantMessage)
-	threshold := a.model.ModelInfo().ContextSize * a.config.CompactionThresholdPercent / 100
+	threshold := a.modelInfo.ContextSize * a.config.CompactionThresholdPercent / 100
 
 	if !ok || threshold == 0 || lastReply.Stats.TotalTokens <= threshold {
 		return
 	}
 
 	_ = a.CompactContext(ctx)
+}
+
+func (a *Agent) request(messages []llm.Message, toolList []llm.Tool) llm.ChatRequest {
+	return llm.ChatRequest{
+		Model:    a.modelInfo.Name,
+		Effort:   a.effort,
+		Messages: messages,
+		Tools:    toolList,
+	}
 }
 
 func (a *Agent) intercept(ctx context.Context, userInput string) string {
@@ -357,7 +449,7 @@ func (a *Agent) CompactContext(ctx context.Context) error {
 		llm.UserMessage{Content: renderConversation(a.messages[1:keepFrom])},
 	}
 
-	reply, err := a.model.Chat(ctx, request, nil)
+	reply, err := a.model.Chat(ctx, a.request(request, nil))
 	if err != nil {
 		a.feedback.ContextCompactionFailed(err)
 		return err

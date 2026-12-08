@@ -162,7 +162,7 @@ func newModelServer(t *testing.T, replies ...string) (*llm.LLM, *modelServer) {
 	}))
 	t.Cleanup(server.Close)
 
-	model, err := llm.New(t.Context(), llm.Config{Provider: llm.ProviderOllama, Model: "test", BaseURL: server.URL})
+	model, err := llm.New(llm.Config{Provider: llm.ProviderOllama, BaseURL: server.URL})
 	require.NoError(t, err)
 
 	return model, recorder
@@ -173,7 +173,7 @@ func newChild(t *testing.T, replies ...string) (*agent.Agent, *modelServer) {
 
 	model, server := newModelServer(t, replies...)
 
-	child, err := agent.New(agent.Config{}, model)
+	child, err := agent.New(t.Context(), agent.Config{Model: "test"}, model)
 	require.NoError(t, err)
 
 	return child, server
@@ -512,7 +512,7 @@ func TestManagerRun(t *testing.T) {
 		var calls []map[string]any
 
 		model, _ := newModelServer(t, toolCallReply)
-		child, err := agent.New(agent.Config{MaxIterations: 2}, model)
+		child, err := agent.New(t.Context(), agent.Config{Model: "test", MaxIterations: 2}, model)
 		require.NoError(t, err)
 
 		manager := NewManager()
@@ -534,7 +534,7 @@ func TestManagerRun(t *testing.T) {
 		)
 
 		model, _ := newModelServer(t, toolCallReply)
-		child, err := agent.New(agent.Config{MaxIterations: 1}, model)
+		child, err := agent.New(t.Context(), agent.Config{Model: "test", MaxIterations: 1}, model)
 		require.NoError(t, err)
 
 		manager := NewManager()
@@ -841,7 +841,7 @@ func TestManagerConcurrentUse(t *testing.T) {
 		names := make([]string, 8)
 		children := make(map[string]*agent.Agent, len(names))
 		for i := range names {
-			child, err := agent.New(agent.Config{}, model)
+			child, err := agent.New(t.Context(), agent.Config{Model: "test"}, model)
 			require.NoError(t, err)
 
 			names[i] = fmt.Sprintf("agent-%d", i)

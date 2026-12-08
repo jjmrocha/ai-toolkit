@@ -15,7 +15,7 @@ import (
 func TestNewOllama(t *testing.T) {
 	t.Run("applies the default base URL and requires no API key", func(t *testing.T) {
 		// when
-		result, err := newOllama(Config{Model: "llama3.2"})
+		result, err := newOllama(Config{})
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, ollamaBaseURL, result.client.BaseURL)
@@ -59,7 +59,7 @@ func TestOllamaChat(t *testing.T) {
 			writeJSON(t, w, `{"message":{"role":"assistant","content":"ok"},"done":true}`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOllama(Config{Model: "llama3.2", BaseURL: server.URL, MaxTokens: 256})
+		o, err := newOllama(Config{BaseURL: server.URL, MaxTokens: 256})
 		require.NoError(t, err)
 		// when
 		_, err = o.chat(t.Context(), "llama3.2", EffortOff, []Message{UserMessage{Content: "Hi"}}, nil)
@@ -93,7 +93,7 @@ func TestOllamaChat(t *testing.T) {
 			writeJSON(t, w, `{"message":{"role":"assistant","content":"ok"},"done":true}`)
 		}))
 		t.Cleanup(server.Close)
-		o, err := newOllama(Config{Model: "llama3.2", BaseURL: server.URL})
+		o, err := newOllama(Config{BaseURL: server.URL})
 		require.NoError(t, err)
 		// when
 		_, err = o.chat(t.Context(), "llama3.2", EffortMax, []Message{UserMessage{Content: "Hi"}}, nil)
@@ -337,7 +337,7 @@ func newTestOllama(t testing.TB, handler http.HandlerFunc) *ollama {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	o, err := newOllama(Config{Model: "llama3.2", BaseURL: server.URL})
+	o, err := newOllama(Config{BaseURL: server.URL})
 	if err != nil {
 		t.Fatalf("newOllama: unexpected error: %v", err)
 	}

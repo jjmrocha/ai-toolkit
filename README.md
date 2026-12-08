@@ -22,10 +22,9 @@ An agent that knows today's date, running on a local Ollama model:
 func run(ctx context.Context) error {
 	modelCfg := llm.Config{
 		Provider: llm.ProviderOllama,
-		Model:    "qwen3:8b",
 	}
 
-	model, err := llm.New(ctx, modelCfg)
+	model, err := llm.New(modelCfg)
 	if err != nil {
 		return err
 	}
@@ -38,9 +37,12 @@ func run(ctx context.Context) error {
 	}
 	defer datePack.Close()
 
-	agentCfg := agent.Config{MaxIterations: 10}
+	agentCfg := agent.Config{
+		Model:         "qwen3:8b",
+		MaxIterations: 10,
+	}
 
-	agt, err := agent.New(agentCfg, model)
+	agt, err := agent.New(ctx, agentCfg, model)
 	if err != nil {
 		return err
 	}
@@ -85,10 +87,9 @@ The full API reference is on
 cfg := llm.Config{
 	Provider: llm.ProviderOpenRouter,
 	APIKey:   os.Getenv("OPENROUTER_API_KEY"),
-	Model:    "openai/gpt-4o",
 }
 
-model, err := llm.New(ctx, cfg)
+model, err := llm.New(cfg)
 if err != nil {
 	return err
 }
@@ -98,7 +99,13 @@ messages := []llm.Message{
 	llm.UserMessage{Content: "What is the capital of Portugal?"},
 }
 
-reply, err := model.Chat(ctx, messages, nil)
+request := llm.ChatRequest{
+	Model:    "openai/gpt-4o",
+	Effort:   llm.EffortLow,
+	Messages: messages,
+}
+
+reply, err := model.Chat(ctx, request)
 if err != nil {
 	return err
 }
@@ -106,12 +113,11 @@ if err != nil {
 fmt.Println(reply.Content)
 ```
 
-- To use a different provider, change `Provider` and `Model`. Ollama needs no API key.
+- The client holds no model. Each `ChatRequest` names the model and the effort, so one client serves every model of a provider.
+- To use a different provider, change `Provider` in the config and `Model` in the request. Ollama needs no API key.
 - `Effort` sets how much the model reasons, from `EffortOff` to `EffortMax`. Each provider gets its equivalent setting.
-- `New` asks the provider for the model's context window, so it fails when the provider cannot be reached or does not offer the model.
-- `ModelInfo` returns the provider, model id, context window and capabilities without a new request. The capabilities tell whether the model supports tool calling, reasoning and image input.
-- To change the effort during a conversation, call `ChangeEffort`. To change the model, call `ChangeModel` with a model from `Config.Models`. It returns the new model's info, and keeps the current model when that info cannot be fetched.
-- Each reply contains the token usage, the prompt-cache reads and writes, and the provider's stop reason.
+- `New` sends no request. `ModelInfo` asks the provider for the context window and capabilities of the models you name. The capabilities tell whether a model supports tool calling, reasoning and image input.
+- Each reply contains the model and effort of its request, the token usage, the prompt-cache reads and writes, and the provider's stop reason.
 
 ### `decision`
 
@@ -182,7 +188,11 @@ if err := toolBox.Add(weatherTool, weather); err != nil {
 	return err
 }
 
-reply, err := model.Chat(ctx, messages, toolBox.Tools())
+reply, err := model.Chat(ctx, llm.ChatRequest{
+	Model:    "openai/gpt-4o",
+	Messages: messages,
+	Tools:    toolBox.Tools(),
+})
 if err != nil {
 	return err
 }
@@ -289,9 +299,13 @@ defer pack.Close()
 ### `agent`
 
 ```go
-agentCfg := agent.Config{MaxIterations: 10}
+agentCfg := agent.Config{
+	Model:         "openai/gpt-4o",
+	Effort:        llm.EffortMedium,
+	MaxIterations: 10,
+}
 
-agt, err := agent.New(agentCfg, model)
+agt, err := agent.New(ctx, agentCfg, model)
 if err != nil {
 	return err
 }
@@ -315,7 +329,8 @@ fmt.Println(resp.Content)
 - When a tool fails, the agent sends the error text to the model, so the model can recover.
 - Before the context window is full, the agent summarizes the older turns.
 - To save a session, call `Messages`. To resume it, pass those messages in `SessionConfig.Messages`.
-- To change the model, call `ChangeModel` on the `llm.LLM` you passed to `agent.New`. The agent uses the new context window from the next turn.
+- The agent holds the model and the effort. `agent.New` looks up the model's context window, so it fails when the provider does not offer the model.
+- To change them between turns, call `ChangeModel` or `ChangeEffort`. The agent uses the new values from the next turn, and `ChangeModel` keeps the current model when the lookup fails. `ModelInfo` and `Effort` return the current values.
 - To change what the model sees for each user message, set `Config.Interceptor`. It gets a copy of the conversation so far and the user's text. For example, it can add the skill to load. An empty result keeps the user's text.
 - `agent.New` takes any `agent.Model`. An `llm.LLM` is one; a fake model lets you test an agent without a provider.
 - `Feedback` reports tool calls, token usage, context compaction and session events. To handle only some events, embed `NopFeedback` in your type. `NewStdoutFeedback` prints every event.
@@ -323,7 +338,7 @@ fmt.Println(resp.Content)
 ### `subagent`
 
 ```go
-explorerAgent, err := agent.New(agent.Config{MaxIterations: 20}, model)
+explorerAgent, err := agent.New(ctx, agent.Config{Model: "openai/gpt-4o", MaxIterations: 20}, model)
 if err != nil {
 	return err
 }

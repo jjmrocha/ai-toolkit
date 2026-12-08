@@ -15,14 +15,14 @@ import (
 func TestNewAnthropic(t *testing.T) {
 	t.Run("returns error when API key is missing", func(t *testing.T) {
 		// when
-		_, err := newAnthropic(Config{Model: "claude-opus-4-8"})
+		_, err := newAnthropic(Config{})
 		// then
 		assert.ErrorIs(t, err, ErrMissingAPIKey)
 	})
 
 	t.Run("applies the default base URL when none is provided", func(t *testing.T) {
 		// when
-		result, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8"})
+		result, err := newAnthropic(Config{APIKey: "sk-test"})
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, anthropicBaseURL, result.client.BaseURL)
@@ -30,7 +30,7 @@ func TestNewAnthropic(t *testing.T) {
 
 	t.Run("keeps the configured max tokens", func(t *testing.T) {
 		// when
-		result, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8", MaxTokens: 1024})
+		result, err := newAnthropic(Config{APIKey: "sk-test", MaxTokens: 1024})
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, 1024, result.maxTokens)
@@ -413,7 +413,7 @@ func newTestAnthropic(t testing.TB, handler http.HandlerFunc) *anthropic {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	a, err := newAnthropic(Config{APIKey: "sk-test", Model: "claude-opus-4-8", BaseURL: server.URL})
+	a, err := newAnthropic(Config{APIKey: "sk-test", BaseURL: server.URL})
 	if err != nil {
 		t.Fatalf("newAnthropic: unexpected error: %v", err)
 	}
