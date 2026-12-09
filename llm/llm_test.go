@@ -5,7 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -179,11 +182,11 @@ func TestLLMModelInfo(t *testing.T) {
 			"m1": {Name: "m1", ContextSize: 1000},
 			"m2": {Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Tools: true}},
 		}
-		llm := &LLM{provider: fakeProvider{
+		llm := mustNewLLM(t, fakeProvider{
 			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
 				return expected[model], nil
 			},
-		}}
+		})
 		// when
 		result, err := llm.ModelInfo(t.Context(), []string{"m1", "m2"})
 		// then
@@ -206,7 +209,7 @@ func TestLLMModelInfo(t *testing.T) {
 
 	t.Run("returns an empty map for no models", func(t *testing.T) {
 		// given
-		llm := &LLM{provider: fakeProvider{}}
+		llm := mustNewLLM(t, fakeProvider{})
 		// when
 		result, err := llm.ModelInfo(t.Context(), nil)
 		// then
@@ -217,11 +220,11 @@ func TestLLMModelInfo(t *testing.T) {
 
 	t.Run("returns ErrMissingModel for an empty id", func(t *testing.T) {
 		// given
-		llm := &LLM{provider: fakeProvider{
+		llm := mustNewLLM(t, fakeProvider{
 			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
 				return &ModelInfo{Name: model}, nil
 			},
-		}}
+		})
 		// when
 		result, err := llm.ModelInfo(t.Context(), []string{"m1", ""})
 		// then
@@ -241,6 +244,120 @@ func TestLLMModelInfo(t *testing.T) {
 		assert.ErrorIs(t, err, ErrModelNotFound)
 		assert.ErrorContains(t, err, "unknown/model")
 	})
+
+	t.Run("sends no request for a model looked up before", func(t *testing.T) {
+		// given
+		var calls atomic.Int32
+		llm := mustNewLLM(t, fakeProvider{
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				calls.Add(1)
+				return &ModelInfo{Name: model, ContextSize: 1000}, nil
+			},
+		})
+		_, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		require.NoError(t, err)
+		expected := map[string]*ModelInfo{"m1": {Name: "m1", ContextSize: 1000}}
+		// when
+		result, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+		assert.Equal(t, int32(1), calls.Load())
+	})
+
+	t.Run("asks the provider again after a failed lookup", func(t *testing.T) {
+		// given
+		var calls atomic.Int32
+		llm := mustNewLLM(t, fakeProvider{
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				if calls.Add(1) == 1 {
+					return nil, ErrModelNotFound
+				}
+				return &ModelInfo{Name: model}, nil
+			},
+		})
+		_, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		require.ErrorIs(t, err, ErrModelNotFound)
+		expected := map[string]*ModelInfo{"m1": {Name: "m1"}}
+		// when
+		result, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+		assert.Equal(t, int32(2), calls.Load())
+	})
+
+	t.Run("returns copies the caller cannot use to change later results", func(t *testing.T) {
+		// given
+		llm := mustNewLLM(t, fakeProvider{
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				return &ModelInfo{Name: model, ContextSize: 1000}, nil
+			},
+		})
+		first, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		require.NoError(t, err)
+		first["m1"].ContextSize = 1
+		expected := map[string]*ModelInfo{"m1": {Name: "m1", ContextSize: 1000}}
+		// when
+		result, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("shares one request between concurrent lookups of the same model", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// given
+			var calls atomic.Int32
+			release := make(chan struct{})
+			llm := mustNewLLM(t, fakeProvider{
+				modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+					calls.Add(1)
+					<-release
+					return &ModelInfo{Name: model}, nil
+				},
+			})
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() {
+					_, err := llm.ModelInfo(t.Context(), []string{"m1"})
+					assert.NoError(t, err)
+				})
+			}
+			synctest.Wait()
+			// when
+			close(release)
+			wg.Wait()
+			// then
+			assert.Equal(t, int32(1), calls.Load())
+		})
+	})
+
+	t.Run("returns the context's error when the caller gives up", func(t *testing.T) {
+		// given
+		llm := mustNewLLM(t, fakeProvider{
+			modelInfoFunc: func(ctx context.Context, _ string) (*ModelInfo, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		// when
+		result, err := llm.ModelInfo(ctx, []string{"m1"})
+		// then
+		assert.Nil(t, result)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func mustNewLLM(t testing.TB, provider llmProvider) *LLM {
+	t.Helper()
+
+	llm, err := newLLM(provider)
+	require.NoError(t, err)
+
+	return llm
 }
 
 type fakeProvider struct {

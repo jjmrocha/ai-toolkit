@@ -2,13 +2,18 @@ package llm
 
 import (
 	"context"
+
+	"github.com/jjmrocha/go-algo/cache"
 )
+
+const modelInfoCapacity = 16
 
 // LLM is a client for one provider. It holds no model or reasoning effort:
 // each [ChatRequest] names its own. Create one with [New]. It is safe for
 // concurrent use.
 type LLM struct {
-	provider llmProvider
+	provider  llmProvider
+	modelInfo *cache.LRUProvider[string, ModelInfo]
 }
 
 // New creates an [LLM] for the provider named in cfg. It returns
@@ -25,7 +30,25 @@ func New(cfg Config) (*LLM, error) {
 		return nil, err
 	}
 
-	return &LLM{provider: provider}, nil
+	return newLLM(provider)
+}
+
+func newLLM(provider llmProvider) (*LLM, error) {
+	lookup := func(ctx context.Context, model string) (ModelInfo, error) {
+		info, err := provider.modelInfo(ctx, model)
+		if err != nil {
+			return ModelInfo{}, err
+		}
+
+		return *info, nil
+	}
+
+	cache, err := cache.NewLRUWithProvider(lookup, cache.WithCapacity(modelInfoCapacity))
+	if err != nil {
+		return nil, err
+	}
+
+	return &LLM{provider: provider, modelInfo: cache}, nil
 }
 
 // Chat sends request.Messages to request.Model, with request.Effort and
@@ -54,10 +77,13 @@ func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage,
 }
 
 // ModelInfo asks the provider for the provider, id, context window and
-// [Capabilities] of each model in models, and returns them keyed by model id.
-// An empty models returns an empty map. It returns [ErrMissingModel] for an
-// empty id, or the provider's error, such as [ErrModelNotFound] or
-// [ErrMissingContextLength], which names the model. The map is then nil.
+// [Capabilities] of each model in models, and returns them keyed by model id,
+// each a new copy. Only ids not looked up before send a request, and
+// concurrent lookups of one id share it. An empty models returns an empty map.
+// It returns [ErrMissingModel] for an empty id, the provider's error, such as
+// [ErrModelNotFound] or [ErrMissingContextLength], which names the model, or
+// ctx's error when ctx ends first. Errors are not kept, so a later call asks
+// again. The map is then nil.
 func (l *LLM) ModelInfo(ctx context.Context, models []string) (map[string]*ModelInfo, error) {
 	infos := make(map[string]*ModelInfo, len(models))
 
@@ -66,12 +92,12 @@ func (l *LLM) ModelInfo(ctx context.Context, models []string) (map[string]*Model
 			return nil, ErrMissingModel
 		}
 
-		info, err := l.provider.modelInfo(ctx, model)
+		info, err := l.modelInfo.GetWithContext(ctx, model)
 		if err != nil {
 			return nil, err
 		}
 
-		infos[model] = info
+		infos[model] = &info
 	}
 
 	return infos, nil

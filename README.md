@@ -117,6 +117,7 @@ fmt.Println(reply.Content)
 - To use a different provider, change `Provider` in the config and `Model` in the request. Ollama needs no API key.
 - `Effort` sets how much the model reasons, from `EffortOff` to `EffortMax`. Each provider gets its equivalent setting.
 - `New` sends no request. `ModelInfo` asks the provider for the context window and capabilities of the models you name. The capabilities tell whether a model supports tool calling, reasoning and image input.
+- The client keeps each model's details after the first lookup, so later lookups of that model send no request. Concurrent lookups of one model share a request. A failed lookup is not kept.
 - Each reply contains the model and effort of its request, the token usage, the prompt-cache reads and writes, and the provider's stop reason.
 
 ### `decision`
