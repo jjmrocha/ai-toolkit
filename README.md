@@ -334,6 +334,7 @@ fmt.Println(resp.Content)
 - To change them between turns, call `ChangeModel` or `ChangeEffort`. The agent uses the new values from the next turn, and `ChangeModel` keeps the current model when the lookup fails. `ModelInfo` and `Effort` return the current values.
 - To change what the model sees for each user message, set `Config.Interceptor`. It gets a copy of the conversation so far and the user's text. For example, it can add the skill to load. An empty result keeps the user's text.
 - `agent.New` takes any `agent.Model`. An `llm.LLM` is one; a fake model lets you test an agent without a provider.
+- `Response.Metadata` holds the final reply's token usage, stop reason, model and effort, and the round's tool calls and durations.
 - `Feedback` reports tool calls, token usage, context compaction and session events. To handle only some events, embed `NopFeedback` in your type. `NewStdoutFeedback` prints every event.
 
 ### `subagent`

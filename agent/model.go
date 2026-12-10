@@ -18,6 +18,12 @@ type Metadata struct {
 	// "end_turn" or "max_tokens". A reply cut short shows the provider's length
 	// limit value.
 	StopReason string
+	// Model is the id of the model that produced the final reply. Empty when
+	// the model client did not set it on the reply.
+	Model string
+	// Effort is the reasoning effort of the final reply. Empty when the model
+	// client did not set it on the reply.
+	Effort llm.Effort
 	// LLMDuration is the time spent in model calls.
 	LLMDuration time.Duration
 	// ToolDuration is the time spent running tools.

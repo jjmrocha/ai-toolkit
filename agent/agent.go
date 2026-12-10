@@ -382,6 +382,8 @@ func (a *Agent) reachedMaxIterations(iteration int) bool {
 func finalResponse(reply *llm.AssistantMessage, metadata Metadata) *Response {
 	metadata.Stats = reply.Stats
 	metadata.StopReason = reply.StopReason
+	metadata.Model = reply.Model
+	metadata.Effort = reply.Effort
 
 	return &Response{Content: reply.Content, Metadata: metadata}
 }

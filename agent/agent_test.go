@@ -989,6 +989,21 @@ func TestProcess(t *testing.T) {
 		assert.Equal(t, "max_tokens", result.Metadata.StopReason)
 	})
 
+	t.Run("reports the final reply's model and effort in the metadata", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{{Content: "done", Model: "m1", Effort: llm.EffortLow}},
+		}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		result, err := agt.Process(t.Context(), "hi")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "m1", result.Metadata.Model)
+		assert.Equal(t, llm.EffortLow, result.Metadata.Effort)
+	})
+
 	t.Run("copies the cache-read tokens into the metadata", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{
