@@ -210,14 +210,14 @@ func TestToAnthropicOutputConfig(t *testing.T) {
 			expected: &anthropicOutputConfig{Effort: "low"},
 		},
 		{
-			name:     "low asks for medium effort",
+			name:     "low asks for low effort",
 			input:    EffortLow,
-			expected: &anthropicOutputConfig{Effort: "medium"},
+			expected: &anthropicOutputConfig{Effort: "low"},
 		},
 		{
-			name:     "medium asks for high effort",
+			name:     "medium asks for medium effort",
 			input:    EffortMedium,
-			expected: &anthropicOutputConfig{Effort: "high"},
+			expected: &anthropicOutputConfig{Effort: "medium"},
 		},
 		{
 			name:     "max asks for max effort",

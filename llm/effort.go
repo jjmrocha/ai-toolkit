@@ -10,7 +10,7 @@ const (
 	// EffortOff asks for as little reasoning as the provider allows. OpenRouter and
 	// Ollama turn reasoning off. An OpenRouter model with
 	// [Capabilities.ReasoningRequired] rejects it. Anthropic has no off switch that
-	// is safe with tool calls, so it gets its lowest level.
+	// is safe with tool calls, so it gets its lowest level, as with [EffortLow].
 	EffortOff Effort = "off"
 	// EffortLow requests a small amount of reasoning.
 	EffortLow Effort = "low"

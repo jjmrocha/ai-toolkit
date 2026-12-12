@@ -99,15 +99,12 @@ func toAnthropicToolUse(call ToolCall) anthropicContentBlock {
 	}
 }
 
-var anthropicEffortLevels = map[Effort]string{
-	EffortOff:    "low",
-	EffortLow:    "medium",
-	EffortMedium: "high",
-	EffortMax:    "max",
-}
-
 func toAnthropicOutputConfig(e Effort) *anthropicOutputConfig {
-	return &anthropicOutputConfig{Effort: anthropicEffortLevels[e]}
+	if e == EffortOff {
+		e = EffortLow
+	}
+
+	return &anthropicOutputConfig{Effort: string(e)}
 }
 
 func toAnthropicTools(tools []Tool) []anthropicTool {
