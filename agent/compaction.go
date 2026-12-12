@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	keptRecentTurns                   = 2
+	keptRecentTurns                   = 1
 	defaultCompactionThresholdPercent = 85
 	summaryPrefix                     = "Summary of the conversation so far:\n"
 	summarySystemPrompt               = "You compress a conversation into a concise summary. " +

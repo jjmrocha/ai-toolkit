@@ -29,15 +29,29 @@ type SessionConfig struct {
 	ID string
 }
 
-// Interceptor sets the text the model sees for a user message. [Agent.Process]
-// calls it once per round, before the first model call, with its own ctx, the
-// conversation so far and the user's text. history is a copy of the messages
-// before the new one, as [Agent.Messages] returns them, so changing it does not
-// change the conversation. The returned text becomes the user message, in the
-// model's input and in the conversation. An empty result keeps userInput. It is
-// not called when userInput is empty. It runs inside [Agent.Process], so it
-// should respect ctx and limit its own time.
-type Interceptor func(ctx context.Context, history []llm.Message, userInput string) string
+// Interceptor sets the text, the model and the effort for a user message; see
+// [Interception]. [Agent.Process] calls it once per round, before the first
+// model call, with its own ctx, the conversation so far and the user's text.
+// history is a copy of the messages before the new one, as [Agent.Messages]
+// returns them, so changing it does not change the conversation. It is not
+// called when userInput is empty. It runs inside [Agent.Process], so it should
+// respect ctx and limit its own time.
+type Interceptor func(ctx context.Context, history []llm.Message, userInput string) Interception
+
+// Interception is what an [Interceptor] decides about one user message. The
+// zero value changes nothing.
+type Interception struct {
+	// Text becomes the user message, in the model's input and in the
+	// conversation. Empty keeps the user's text.
+	Text string
+	// Model is the id of the model that answers this message. It does not change
+	// [Agent.ModelInfo]. Empty means the agent's current model.
+	Model string
+	// Effort is the reasoning effort for this message. It does not change
+	// [Agent.Effort]. Empty means the agent's current effort; use
+	// [llm.EffortOff] to turn reasoning off.
+	Effort llm.Effort
+}
 
 // Config tunes an [Agent]. Model is required. The other fields have working
 // zero values: no iteration limit, the default compaction threshold, no
@@ -56,7 +70,8 @@ type Config struct {
 	// at which [Agent.Process] summarizes the older turns. Zero means 85. Outside
 	// 0 to 100, [New] returns [ErrInvalidThreshold].
 	CompactionThresholdPercent int
-	// Interceptor sets the text the model sees for each user message. Nil means
-	// the model sees the user's text as given.
+	// Interceptor sets the text, the model and the effort for each user message.
+	// Nil means the model sees the user's text as given, and the agent's current
+	// model and effort are used.
 	Interceptor Interceptor
 }

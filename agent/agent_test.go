@@ -25,6 +25,7 @@ type fakeLLM struct {
 	replies   []*llm.AssistantMessage
 	chatErr   error
 	info      *llm.ModelInfo
+	sizes     map[string]int
 	infoErr   error
 	chatCalls int
 	calls     [][]llm.Message
@@ -55,6 +56,9 @@ func (f *fakeLLM) ModelInfo(_ context.Context, models []string) (map[string]*llm
 			info = *f.info
 		}
 		info.Name = model
+		if size, ok := f.sizes[model]; ok {
+			info.ContextSize = size
+		}
 		infos[model] = &info
 	}
 	return infos, nil
@@ -1469,7 +1473,9 @@ func TestProcess(t *testing.T) {
 	t.Run("sends the interceptor's text to the model as the user message", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
-		interceptor := func(_ context.Context, _ []llm.Message, userInput string) string { return userInput + " with advice" }
+		interceptor := func(_ context.Context, _ []llm.Message, userInput string) Interception {
+			return Interception{Text: userInput + " with advice"}
+		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		expected := llm.UserMessage{Content: "hi with advice"}
@@ -1484,7 +1490,7 @@ func TestProcess(t *testing.T) {
 	t.Run("sends the original text when the interceptor returns empty", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
-		interceptor := func(context.Context, []llm.Message, string) string { return "" }
+		interceptor := func(context.Context, []llm.Message, string) Interception { return Interception{} }
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		expected := llm.UserMessage{Content: "hi"}
@@ -1499,7 +1505,9 @@ func TestProcess(t *testing.T) {
 	t.Run("keeps the interceptor's text in the conversation", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
-		interceptor := func(_ context.Context, _ []llm.Message, userInput string) string { return userInput + " with advice" }
+		interceptor := func(_ context.Context, _ []llm.Message, userInput string) Interception {
+			return Interception{Text: userInput + " with advice"}
+		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
 		_, err := agt.Process(t.Context(), "hi")
@@ -1520,10 +1528,10 @@ func TestProcess(t *testing.T) {
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
 		var gotInput string
 		var gotValue any
-		interceptor := func(ctx context.Context, _ []llm.Message, userInput string) string {
+		interceptor := func(ctx context.Context, _ []llm.Message, userInput string) Interception {
 			gotInput = userInput
 			gotValue = ctx.Value(key)
-			return ""
+			return Interception{}
 		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
@@ -1539,9 +1547,9 @@ func TestProcess(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "first"}, {Content: "second"}}}
 		var result []llm.Message
-		interceptor := func(_ context.Context, history []llm.Message, _ string) string {
+		interceptor := func(_ context.Context, history []llm.Message, _ string) Interception {
 			result = history
-			return ""
+			return Interception{}
 		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
@@ -1558,9 +1566,9 @@ func TestProcess(t *testing.T) {
 	t.Run("keeps its own conversation when the interceptor changes the history", func(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
-		interceptor := func(_ context.Context, history []llm.Message, _ string) string {
+		interceptor := func(_ context.Context, history []llm.Message, _ string) Interception {
 			history[0] = llm.UserMessage{Content: "changed"}
-			return ""
+			return Interception{}
 		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
@@ -1576,9 +1584,9 @@ func TestProcess(t *testing.T) {
 		// given
 		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
 		calls := 0
-		interceptor := func(context.Context, []llm.Message, string) string {
+		interceptor := func(context.Context, []llm.Message, string) Interception {
 			calls++
-			return "advice"
+			return Interception{Text: "advice"}
 		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys"})
@@ -1600,9 +1608,9 @@ func TestProcess(t *testing.T) {
 		tb := tools.NewToolBox()
 		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
 		calls := 0
-		interceptor := func(context.Context, []llm.Message, string) string {
+		interceptor := func(context.Context, []llm.Message, string) Interception {
 			calls++
-			return ""
+			return Interception{}
 		}
 		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Interceptor: interceptor})
 		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
@@ -1613,6 +1621,171 @@ func TestProcess(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 2, fake.chatCalls)
 		assert.Equal(t, expected, calls)
+	})
+
+	t.Run("uses the interceptor's model and effort for every model call of the round", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{
+				{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "echo"}}},
+				{Content: "done"},
+			},
+		}
+		tb := tools.NewToolBox()
+		require.NoError(t, tb.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) { return "ok", nil }))
+		interceptor := func(context.Context, []llm.Message, string) Interception {
+			return Interception{Model: "m2", Effort: llm.EffortMax}
+		}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "m1", Effort: llm.EffortLow, Interceptor: interceptor})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
+		// when
+		_, err := agt.Process(t.Context(), "hi")
+		// then
+		require.NoError(t, err)
+		require.Len(t, fake.requests, 2)
+		for _, result := range fake.requests {
+			assert.Equal(t, "m2", result.Model)
+			assert.Equal(t, llm.EffortMax, result.Effort)
+		}
+	})
+
+	t.Run("uses the agent's own model and effort again when the next message names none", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "first"}, {Content: "second"}}}
+		interceptions := []Interception{{Model: "m2", Effort: llm.EffortMax}, {}}
+		interceptor := func(context.Context, []llm.Message, string) Interception {
+			next := interceptions[0]
+			interceptions = interceptions[1:]
+			return next
+		}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "m1", Effort: llm.EffortLow, Interceptor: interceptor})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		_, err := agt.Process(t.Context(), "hi")
+		require.NoError(t, err)
+		// when
+		_, err = agt.Process(t.Context(), "again")
+		// then
+		require.NoError(t, err)
+		require.Len(t, fake.requests, 2)
+		assert.Equal(t, "m2", fake.requests[0].Model)
+		assert.Equal(t, llm.EffortMax, fake.requests[0].Effort)
+		assert.Equal(t, "m1", fake.requests[1].Model)
+		assert.Equal(t, llm.EffortLow, fake.requests[1].Effort)
+	})
+
+	t.Run("does not change the agent's own model and effort", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
+		interceptor := func(context.Context, []llm.Message, string) Interception {
+			return Interception{Model: "m2", Effort: llm.EffortMax}
+		}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "m1", Effort: llm.EffortLow, Interceptor: interceptor})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		_, err := agt.Process(t.Context(), "hi")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "m1", agt.ModelInfo().Name)
+		assert.Equal(t, llm.EffortLow, agt.Effort())
+	})
+
+	t.Run("uses the agent's own value for what the interceptor does not name", func(t *testing.T) {
+		tests := []struct {
+			name           string
+			interception   Interception
+			expectedModel  string
+			expectedEffort llm.Effort
+		}{
+			{name: "model", interception: Interception{Model: "m2"}, expectedModel: "m2", expectedEffort: llm.EffortLow},
+			{name: "effort", interception: Interception{Effort: llm.EffortOff}, expectedModel: "m1", expectedEffort: llm.EffortOff},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				// given
+				fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
+				interceptor := func(context.Context, []llm.Message, string) Interception { return tc.interception }
+				agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "m1", Effort: llm.EffortLow, Interceptor: interceptor})
+				agt.StartSession(SessionConfig{Prompt: "sys"})
+				// when
+				_, err := agt.Process(t.Context(), "hi")
+				// then
+				require.NoError(t, err)
+				require.Len(t, fake.requests, 1)
+				assert.Equal(t, tc.expectedModel, fake.requests[0].Model)
+				assert.Equal(t, tc.expectedEffort, fake.requests[0].Effort)
+			})
+		}
+	})
+
+	t.Run("compacts against the window of the interceptor's model, which writes the summary", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			model    string
+			tokens   int
+			expected []string
+		}{
+			{name: "bigger window not full", model: "large", tokens: 300, expected: []string{"large"}},
+			{name: "bigger window full", model: "large", tokens: 900, expected: []string{"large", "large"}},
+			{name: "smaller window full", model: "small", tokens: 90, expected: []string{"small", "small"}},
+			{name: "no model named", model: "", tokens: 190, expected: []string{"own", "own"}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				// given
+				fake := &fakeLLM{
+					replies: []*llm.AssistantMessage{{Content: "first"}, {Content: "second"}},
+					sizes:   map[string]int{"small": 100, "own": 200, "large": 1000},
+				}
+				interceptor := func(context.Context, []llm.Message, string) Interception {
+					return Interception{Model: tc.model, Effort: llm.EffortMax}
+				}
+				agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "own", Effort: llm.EffortLow, Interceptor: interceptor})
+				agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+					llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+					llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
+					llm.UserMessage{Content: "u3"}, llm.AssistantMessage{Content: "a3", Stats: llm.Stats{TotalTokens: tc.tokens}},
+				}})
+				// when
+				_, err := agt.Process(t.Context(), "u4")
+				// then
+				require.NoError(t, err)
+				result := make([]string, 0, len(fake.requests))
+				for _, request := range fake.requests {
+					result = append(result, request.Model)
+					assert.Equal(t, llm.EffortMax, request.Effort)
+				}
+				assert.Equal(t, tc.expected, result)
+			})
+		}
+	})
+
+	t.Run("passes the whole conversation to the interceptor before compacting it", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{{Content: "SUMMARY"}, {Content: "done"}},
+			info:    &llm.ModelInfo{ContextSize: 100},
+		}
+		var result []llm.Message
+		interceptor := func(_ context.Context, history []llm.Message, _ string) Interception {
+			result = history
+			return Interception{}
+		}
+		fb := &recordingFeedback{}
+		agt := agentWithLLM(t, fake, fb, Config{Interceptor: interceptor})
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
+			llm.UserMessage{Content: "u3"}, llm.AssistantMessage{Content: "a3", Stats: llm.Stats{TotalTokens: 90}},
+		}})
+		expected := agt.Messages()
+		// when
+		_, err := agt.Process(t.Context(), "u4")
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, fb.events, "ContextCompacted")
+		assert.Equal(t, expected, result)
 	})
 }
 

@@ -15,7 +15,7 @@ func turn(user, assistant string) []llm.Message {
 }
 
 func TestRecentTurnsStart(t *testing.T) {
-	t.Run("keeps the last two turns, returning the earlier kept turn's user index", func(t *testing.T) {
+	t.Run("keeps only the last turn, returning its user index", func(t *testing.T) {
 		// given
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		msgs = append(msgs, turn("u1", "a1")...)
@@ -23,25 +23,25 @@ func TestRecentTurnsStart(t *testing.T) {
 		// when
 		result := recentTurnsStart(msgs)
 		// then
-		assert.Equal(t, 1, result)
+		assert.Equal(t, 3, result)
 		assert.IsType(t, llm.UserMessage{}, msgs[result])
 	})
 
-	t.Run("keeps a tool-call turn when it is within the two most recent turns", func(t *testing.T) {
+	t.Run("keeps the tool calls and results of the last turn", func(t *testing.T) {
 		// given
 		msgs := []llm.Message{
 			llm.SystemMessage{Content: "sys"},
 			llm.UserMessage{Content: "u1"},
-			llm.AssistantMessage{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "tool"}}},
-			llm.ToolMessage{ToolCallID: "c1", ToolName: "tool", Content: "result"},
 			llm.AssistantMessage{Content: "a1"},
 			llm.UserMessage{Content: "u2"},
+			llm.AssistantMessage{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "tool"}}},
+			llm.ToolMessage{ToolCallID: "c1", ToolName: "tool", Content: "result"},
 			llm.AssistantMessage{Content: "a2"},
 		}
 		// when
 		result := recentTurnsStart(msgs)
 		// then
-		assert.Equal(t, 1, result)
+		assert.Equal(t, 3, result)
 	})
 
 	t.Run("returns the only user-message index for a single turn", func(t *testing.T) {

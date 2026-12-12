@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -282,7 +283,8 @@ func (a *Agent) SetFeedback(fb Feedback) {
 // round goes on.
 //
 // When Config.Interceptor is set, Process appends the interceptor's text in
-// place of userInput; see [Interceptor].
+// place of userInput, and uses its model and effort for every model call of
+// this round only; see [Interceptor].
 //
 // The tools offered to the model are read from the session's ToolBox once,
 // before the first model call, and stay fixed for the round. A tool registered
@@ -291,10 +293,11 @@ func (a *Agent) SetFeedback(fb Feedback) {
 // until then, and calling it fails with [tools.ErrToolNotFound], which the
 // model sees as tool error text.
 //
-// Before it appends userInput, Process calls [Agent.CompactContext] when the
-// previous round's final reply went past Config.CompactionThresholdPercent of
-// the context window that [Model.ModelInfo] reports. A failed compaction does
-// not stop the round.
+// Before it appends the user message, Process summarizes the older turns, as
+// [Agent.CompactContext] does, when the previous round's final reply went past
+// Config.CompactionThresholdPercent of the context window of this round's model.
+// This round's model and effort write the summary. A failed compaction does not
+// stop the round.
 //
 // Process returns [ErrNoSession] if no session has been started,
 // [ErrMaxIterations] if it reaches Config.MaxIterations, or the model's error.
@@ -303,14 +306,15 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		return nil, ErrNoSession
 	}
 
-	a.compactIfNeeded(ctx)
+	round := a.intercept(ctx, userInput)
 
-	if userInput != "" {
-		message := llm.UserMessage{Content: a.intercept(ctx, userInput)}
-		a.messages = append(a.messages, message)
+	a.compactIfNeeded(ctx, round.Model, round.Effort)
+
+	if round.Text != "" {
+		a.messages = append(a.messages, llm.UserMessage{Content: round.Text})
 	}
 
-	toolList := a.toolBox.Tools()
+	request := llm.ChatRequest{Model: round.Model, Effort: round.Effort, Tools: a.toolBox.Tools()}
 
 	var metadata Metadata
 
@@ -319,8 +323,10 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 			return nil, ErrMaxIterations
 		}
 
+		request.Messages = a.messages
+
 		start := time.Now()
-		response, err := a.model.Chat(ctx, a.request(a.messages, toolList))
+		response, err := a.model.Chat(ctx, request)
 		metadata.LLMDuration += time.Since(start)
 
 		if err != nil {
@@ -343,36 +349,39 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 	}
 }
 
-func (a *Agent) compactIfNeeded(ctx context.Context) {
+func (a *Agent) compactIfNeeded(ctx context.Context, model string, effort llm.Effort) {
+	contextSize := a.modelInfo.ContextSize
+
+	if model != a.modelInfo.Name {
+		info, err := lookupModel(ctx, a.model, model)
+		if err != nil {
+			return
+		}
+
+		contextSize = info.ContextSize
+	}
+
 	lastReply, ok := a.messages[len(a.messages)-1].(llm.AssistantMessage)
-	threshold := a.modelInfo.ContextSize * a.config.CompactionThresholdPercent / 100
+	threshold := contextSize * a.config.CompactionThresholdPercent / 100
 
 	if !ok || threshold == 0 || lastReply.Stats.TotalTokens <= threshold {
 		return
 	}
 
-	_ = a.CompactContext(ctx)
+	_ = a.compact(ctx, model, effort)
 }
 
-func (a *Agent) request(messages []llm.Message, toolList []llm.Tool) llm.ChatRequest {
-	return llm.ChatRequest{
-		Model:    a.modelInfo.Name,
-		Effort:   a.effort,
-		Messages: messages,
-		Tools:    toolList,
-	}
-}
-
-func (a *Agent) intercept(ctx context.Context, userInput string) string {
-	if a.config.Interceptor == nil {
-		return userInput
+func (a *Agent) intercept(ctx context.Context, userInput string) Interception {
+	var chosen Interception
+	if a.config.Interceptor != nil && userInput != "" {
+		chosen = a.config.Interceptor(ctx, slices.Clone(a.messages), userInput)
 	}
 
-	if text := a.config.Interceptor(ctx, slices.Clone(a.messages), userInput); text != "" {
-		return text
+	return Interception{
+		Text:   cmp.Or(chosen.Text, userInput),
+		Model:  cmp.Or(chosen.Model, a.modelInfo.Name),
+		Effort: cmp.Or(chosen.Effort, a.effort),
 	}
-
-	return userInput
 }
 
 func (a *Agent) reachedMaxIterations(iteration int) bool {
@@ -435,12 +444,16 @@ func toolMessage(call llm.ToolCall, result *llm.ToolMessage, err error) llm.Tool
 }
 
 // CompactContext summarizes the conversation, keeping the system message and
-// the last two turns as they are. [Agent.Process] calls it when the previous
-// round went past Config.CompactionThresholdPercent of the context window; call
-// it yourself to cut token cost sooner. It returns nil, and changes nothing,
-// when there is nothing to summarize. When the summarizing model call fails, it
+// the last turn as they are. The agent's current model and effort write the
+// summary. [Agent.Process] compacts on its own when the context window fills up;
+// call CompactContext to cut token cost sooner. It returns nil, and changes
+// nothing, when there is nothing to summarize. When the summarizing model call fails, it
 // leaves the conversation as it was and returns the model's error.
 func (a *Agent) CompactContext(ctx context.Context) error {
+	return a.compact(ctx, a.modelInfo.Name, a.effort)
+}
+
+func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) error {
 	keepFrom := recentTurnsStart(a.messages)
 	if keepFrom <= 1 {
 		return nil
@@ -451,7 +464,7 @@ func (a *Agent) CompactContext(ctx context.Context) error {
 		llm.UserMessage{Content: renderConversation(a.messages[1:keepFrom])},
 	}
 
-	reply, err := a.model.Chat(ctx, a.request(request, nil))
+	reply, err := a.model.Chat(ctx, llm.ChatRequest{Model: model, Effort: effort, Messages: request})
 	if err != nil {
 		a.feedback.ContextCompactionFailed(err)
 		return err
