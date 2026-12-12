@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -272,6 +273,20 @@ func TestFromORToModelInfo(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result.Capabilities)
+	})
+
+	t.Run("reports whether the model must reason", func(t *testing.T) {
+		for _, expected := range []bool{true, false} {
+			t.Run(strconv.FormatBool(expected), func(t *testing.T) {
+				// given
+				listed := []orModel{{ID: "thinkingmachines/inkling-2-small", ContextLength: 1048576, Reasoning: orModelReasoning{Mandatory: expected}}}
+				// when
+				result, err := fromORToModelInfo(listed, "thinkingmachines/inkling-2-small")
+				// then
+				require.NoError(t, err)
+				assert.Equal(t, expected, result.Capabilities.ReasoningRequired)
+			})
+		}
 	})
 
 	t.Run("reports no capabilities when the model lists none", func(t *testing.T) {

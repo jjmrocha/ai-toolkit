@@ -378,7 +378,7 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 			Provider:     ProviderAnthropic,
 			Name:         "claude-opus-4-8",
 			ContextSize:  1000000,
-			Capabilities: Capabilities{Tools: true, Reasoning: true, Images: true},
+			Capabilities: Capabilities{Tools: true, Reasoning: true, ReasoningRequired: true, Images: true},
 		}
 		model := anthropicModel{
 			ID:             "claude-opus-4-8",
@@ -395,9 +395,9 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 		assert.Equal(t, expected, result)
 	})
 
-	t.Run("reports only tools when thinking and image input are not supported", func(t *testing.T) {
+	t.Run("reports only tools and the required reasoning when thinking and image input are not supported", func(t *testing.T) {
 		// given
-		expected := Capabilities{Tools: true}
+		expected := Capabilities{Tools: true, ReasoningRequired: true}
 		model := anthropicModel{ID: "claude-opus-4-8", MaxInputTokens: 1000000}
 		// when
 		result, err := fromAnthropicToModelInfo(model, "claude-opus-4-8")

@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -188,6 +189,35 @@ func TestFromOllamaToModelInfo(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}, result)
+	})
+
+	t.Run("requires reasoning when the listed thinking values have no false", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			thinking string
+			expected bool
+		}{
+			{name: "only named levels", thinking: `{"values":["low","medium","high"],"default":"medium"}`, expected: true},
+			{name: "only true", thinking: `{"values":[true],"default":true}`, expected: true},
+			{name: "on and off", thinking: `{"values":[true,false],"default":true}`, expected: false},
+			{name: "no thinking support", thinking: `{"values":[false],"default":false}`, expected: false},
+			{name: "not reported", thinking: `null`, expected: false},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				// given
+				body := `{"model_info":{"general.architecture":"gptoss","gptoss.context_length":131072},"thinking":` + tc.thinking + `}`
+
+				var resp ollamaShowResponse
+				require.NoError(t, json.Unmarshal([]byte(body), &resp))
+				// when
+				result, err := fromOllamaToModelInfo(resp, "gpt-oss")
+				// then
+				require.NoError(t, err)
+				assert.Equal(t, tc.expected, result.Capabilities.ReasoningRequired)
+			})
+		}
 	})
 
 	t.Run("maps the tools, thinking and vision capabilities", func(t *testing.T) {

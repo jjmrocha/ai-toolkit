@@ -353,12 +353,12 @@ func TestAnthropicModelInfo(t *testing.T) {
 		result, err := a.modelInfo(t.Context(), "claude-opus-4-8")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, &ModelInfo{Provider: ProviderAnthropic, Name: "claude-opus-4-8", ContextSize: 1000000, Capabilities: Capabilities{Tools: true}}, result)
+		assert.Equal(t, &ModelInfo{Provider: ProviderAnthropic, Name: "claude-opus-4-8", ContextSize: 1000000, Capabilities: Capabilities{Tools: true, ReasoningRequired: true}}, result)
 	})
 
 	t.Run("decodes the thinking and image input capabilities", func(t *testing.T) {
 		// given
-		expected := Capabilities{Tools: true, Reasoning: true, Images: true}
+		expected := Capabilities{Tools: true, Reasoning: true, ReasoningRequired: true, Images: true}
 		a := newTestAnthropic(t, func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(t, w, `{"id":"claude-opus-4-8","max_input_tokens":1000000,"capabilities":{"thinking":{"supported":true},"image_input":{"supported":true}}}`)
 		})

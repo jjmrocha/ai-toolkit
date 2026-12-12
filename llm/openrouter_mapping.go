@@ -154,9 +154,10 @@ func fromORToModelInfo(models []orModel, id string) (*ModelInfo, error) {
 		Name:        id,
 		ContextSize: model.ContextLength,
 		Capabilities: Capabilities{
-			Tools:     slices.Contains(model.SupportedParameters, "tools"),
-			Reasoning: slices.Contains(model.SupportedParameters, "reasoning"),
-			Images:    slices.Contains(model.Architecture.InputModalities, "image"),
+			Tools:             slices.Contains(model.SupportedParameters, "tools"),
+			Reasoning:         slices.Contains(model.SupportedParameters, "reasoning"),
+			ReasoningRequired: model.Reasoning.Mandatory,
+			Images:            slices.Contains(model.Architecture.InputModalities, "image"),
 		},
 	}, nil
 }

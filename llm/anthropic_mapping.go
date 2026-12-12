@@ -170,9 +170,10 @@ func fromAnthropicToModelInfo(model anthropicModel, id string) (*ModelInfo, erro
 		Name:        id,
 		ContextSize: model.MaxInputTokens,
 		Capabilities: Capabilities{
-			Tools:     true,
-			Reasoning: model.Capabilities.Thinking.Supported,
-			Images:    model.Capabilities.ImageInput.Supported,
+			Tools:             true,
+			Reasoning:         model.Capabilities.Thinking.Supported,
+			ReasoningRequired: true,
+			Images:            model.Capabilities.ImageInput.Supported,
 		},
 	}, nil
 }

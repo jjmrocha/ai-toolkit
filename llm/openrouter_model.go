@@ -101,10 +101,15 @@ type orModelsResponse struct {
 }
 
 type orModel struct {
-	ID                  string         `json:"id"`
-	ContextLength       int            `json:"context_length"`
-	SupportedParameters []string       `json:"supported_parameters"`
-	Architecture        orArchitecture `json:"architecture"`
+	ID                  string           `json:"id"`
+	ContextLength       int              `json:"context_length"`
+	SupportedParameters []string         `json:"supported_parameters"`
+	Architecture        orArchitecture   `json:"architecture"`
+	Reasoning           orModelReasoning `json:"reasoning"`
+}
+
+type orModelReasoning struct {
+	Mandatory bool `json:"mandatory"`
 }
 
 type orArchitecture struct {

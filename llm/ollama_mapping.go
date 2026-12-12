@@ -119,9 +119,10 @@ func fromOllamaToModelInfo(resp ollamaShowResponse, model string) (*ModelInfo, e
 		Name:        model,
 		ContextSize: int(ctxLen),
 		Capabilities: Capabilities{
-			Tools:     slices.Contains(resp.Capabilities, "tools"),
-			Reasoning: slices.Contains(resp.Capabilities, "thinking"),
-			Images:    slices.Contains(resp.Capabilities, "vision"),
+			Tools:             slices.Contains(resp.Capabilities, "tools"),
+			Reasoning:         slices.Contains(resp.Capabilities, "thinking"),
+			ReasoningRequired: len(resp.Thinking.Values) > 0 && !slices.Contains(resp.Thinking.Values, any(false)),
+			Images:            slices.Contains(resp.Capabilities, "vision"),
 		},
 	}, nil
 }

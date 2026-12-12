@@ -443,11 +443,11 @@ func TestOpenRouterModelInfo(t *testing.T) {
 		assert.Equal(t, &ModelInfo{Provider: ProviderOpenRouter, Name: "openai/gpt-4o", ContextSize: 128000}, result)
 	})
 
-	t.Run("decodes the supported parameters and input modalities", func(t *testing.T) {
+	t.Run("decodes the supported parameters, the required reasoning and the input modalities", func(t *testing.T) {
 		// given
-		expected := Capabilities{Tools: true, Reasoning: true, Images: true}
+		expected := Capabilities{Tools: true, Reasoning: true, ReasoningRequired: true, Images: true}
 		o := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(t, w, `{"data":[{"id":"openai/gpt-4o","context_length":128000,"supported_parameters":["tools","reasoning"],"architecture":{"input_modalities":["text","image"]}}]}`)
+			writeJSON(t, w, `{"data":[{"id":"openai/gpt-4o","context_length":128000,"supported_parameters":["tools","reasoning"],"architecture":{"input_modalities":["text","image"]},"reasoning":{"mandatory":true}}]}`)
 		})
 		// when
 		result, err := o.modelInfo(t.Context(), "openai/gpt-4o")
