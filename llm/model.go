@@ -50,3 +50,17 @@ type Capabilities struct {
 	// Images is true when the model accepts images as input.
 	Images bool
 }
+
+// Efforts returns the efforts the model accepts, from the least reasoning to the
+// most. A model with ReasoningRequired has no [EffortOff], and a model without
+// Reasoning has only EffortOff. It is never empty.
+func (c Capabilities) Efforts() []Effort {
+	switch {
+	case c.ReasoningRequired:
+		return []Effort{EffortLow, EffortMedium, EffortMax}
+	case c.Reasoning:
+		return []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}
+	default:
+		return []Effort{EffortOff}
+	}
+}
