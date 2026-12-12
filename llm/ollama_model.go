@@ -60,10 +60,11 @@ type ollamaShowRequest struct {
 }
 
 type ollamaShowResponse struct {
-	ModelInfo    map[string]any     `json:"model_info"`
-	Capabilities []string           `json:"capabilities"`
-	Thinking     ollamaShowThinking `json:"thinking"`
-	Error        string             `json:"error,omitempty"`
+	ModelInfo            map[string]any     `json:"model_info"`
+	ServingContextLength int                `json:"serving_context_length"`
+	Capabilities         []string           `json:"capabilities"`
+	Thinking             ollamaShowThinking `json:"thinking"`
+	Error                string             `json:"error,omitempty"`
 }
 
 type ollamaShowThinking struct {

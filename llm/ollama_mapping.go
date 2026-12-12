@@ -114,10 +114,15 @@ func fromOllamaToModelInfo(resp ollamaShowResponse, model string) (*ModelInfo, e
 		return nil, fmt.Errorf("ollama: %w: %q", ErrMissingContextLength, model)
 	}
 
+	contextSize := int(ctxLen)
+	if resp.ServingContextLength > 0 {
+		contextSize = min(contextSize, resp.ServingContextLength)
+	}
+
 	return &ModelInfo{
 		Provider:    ProviderOllama,
 		Name:        model,
-		ContextSize: int(ctxLen),
+		ContextSize: contextSize,
 		Capabilities: Capabilities{
 			Tools:             slices.Contains(resp.Capabilities, "tools"),
 			Reasoning:         slices.Contains(resp.Capabilities, "thinking"),

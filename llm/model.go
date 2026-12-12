@@ -30,7 +30,10 @@ type ModelInfo struct {
 	Provider Provider
 	// Name is the model's id, as passed to [LLM.ModelInfo].
 	Name string
-	// ContextSize is the model's context window, in tokens.
+	// ContextSize is the model's context window, in tokens. For [ProviderOllama]
+	// it is the window the server uses for the model, when the server reports it,
+	// as it does for a model with num_ctx. Otherwise it is the model's maximum,
+	// and the server may use less.
 	ContextSize int
 	// Capabilities lists the features the model supports.
 	Capabilities Capabilities

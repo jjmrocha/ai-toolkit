@@ -191,6 +191,33 @@ func TestFromOllamaToModelInfo(t *testing.T) {
 		assert.Equal(t, &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}, result)
 	})
 
+	t.Run("reports the window Ollama serves the model with", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			serving  string
+			expected int
+		}{
+			{name: "smaller than the model's maximum", serving: `,"serving_context_length":4096`, expected: 4096},
+			{name: "not reported", serving: ``, expected: 131072},
+			{name: "above the model's maximum", serving: `,"serving_context_length":262144`, expected: 131072},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				// given
+				body := `{"model_info":{"general.architecture":"phi3","phi3.context_length":131072,"phi3.rope.scaling.original_context_length":4096}` + tc.serving + `}`
+
+				var resp ollamaShowResponse
+				require.NoError(t, json.Unmarshal([]byte(body), &resp))
+				// when
+				result, err := fromOllamaToModelInfo(resp, "phi4-mini:3.8B-4k")
+				// then
+				require.NoError(t, err)
+				assert.Equal(t, tc.expected, result.ContextSize)
+			})
+		}
+	})
+
 	t.Run("requires reasoning when the listed thinking values have no false", func(t *testing.T) {
 		tests := []struct {
 			name     string
