@@ -10,6 +10,7 @@ import (
 // one with [New]. It is safe for concurrent use.
 type Decision struct {
 	provider decisionProvider
+	model    string
 }
 
 // New creates a [Decision] for the provider named in cfg. It returns
@@ -32,9 +33,9 @@ func New(cfg Config) (*Decision, error) {
 			return nil, err
 		}
 
-		return &Decision{provider: p}, nil
+		return &Decision{provider: p, model: cfg.Model}, nil
 	case ProviderOllama:
-		return &Decision{provider: newOllama(cfg)}, nil
+		return &Decision{provider: newOllama(cfg), model: cfg.Model}, nil
 	default:
 		return nil, ErrUnsupportedProvider
 	}
@@ -43,8 +44,8 @@ func New(cfg Config) (*Decision, error) {
 // Ask sends req.Questions about req.State to the model and returns one answer
 // per question, keyed by the request's identifiers, with the call's usage in
 // [Stats]. It returns [ErrNoQuestions] when there are no questions,
-// [ErrInvalidQuestion] when one is malformed, and [ErrMissingAnswer] when the
-// provider leaves one unanswered.
+// [ErrInvalidQuestion] when one is malformed, [ErrMissingAnswer] when the
+// provider leaves one unanswered, or the provider's error.
 func (d *Decision) Ask(ctx context.Context, req Request) (*Response, error) {
 	if len(req.Questions) == 0 {
 		return nil, ErrNoQuestions
@@ -58,7 +59,7 @@ func (d *Decision) Ask(ctx context.Context, req Request) (*Response, error) {
 
 	start := time.Now()
 
-	resp, err := d.provider.ask(ctx, req)
+	resp, err := d.provider.ask(ctx, d.model, req)
 	if err != nil {
 		return nil, err
 	}
@@ -91,5 +92,5 @@ func validateQuestion(id string, q Question) error {
 
 // CurrentModel returns the model the client uses.
 func (d *Decision) CurrentModel() string {
-	return d.provider.currentModel()
+	return d.model
 }

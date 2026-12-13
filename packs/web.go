@@ -39,9 +39,9 @@ type WebConfig struct {
 // only as a placeholder.
 //
 // If registration fails, the server is stopped before WebTools returns. With
-// [WebConfig.NoToolPrefix], that includes [mcp.ErrToolNameTaken] when one of the
-// tool names is already in m. If the server dies later, its tools are removed
-// from m.
+// [WebConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when one of
+// the tool names is already in m. If the server dies later, its tools are
+// removed from m.
 func WebTools(ctx context.Context, m *tools.ToolBox, cfg WebConfig) (ToolPack, error) {
 	mcpConfig := donsetchMCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix

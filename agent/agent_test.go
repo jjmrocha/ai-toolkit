@@ -27,6 +27,7 @@ type fakeLLM struct {
 	info      *llm.ModelInfo
 	sizes     map[string]int
 	infoErr   error
+	lookups   []string
 	chatCalls int
 	calls     [][]llm.Message
 	toolLists [][]llm.Tool
@@ -45,30 +46,27 @@ func (f *fakeLLM) Chat(_ context.Context, request llm.ChatRequest) (*llm.Assista
 	return reply, nil
 }
 
-func (f *fakeLLM) ModelInfo(_ context.Context, models []string) (map[string]*llm.ModelInfo, error) {
+func (f *fakeLLM) ModelInfo(_ context.Context, model string) (llm.ModelInfo, error) {
+	f.lookups = append(f.lookups, model)
 	if f.infoErr != nil {
-		return nil, f.infoErr
+		return llm.ModelInfo{}, f.infoErr
 	}
-	infos := make(map[string]*llm.ModelInfo, len(models))
-	for _, model := range models {
-		info := llm.ModelInfo{}
-		if f.info != nil {
-			info = *f.info
-		}
-		info.Name = model
-		if size, ok := f.sizes[model]; ok {
-			info.ContextSize = size
-		}
-		infos[model] = &info
+	info := llm.ModelInfo{}
+	if f.info != nil {
+		info = *f.info
 	}
-	return infos, nil
+	info.Name = model
+	if size, ok := f.sizes[model]; ok {
+		info.ContextSize = size
+	}
+	return info, nil
 }
 
-func agentWithLLM(t testing.TB, m Model, fb Feedback, cfg Config) *Agent {
+func agentWithLLM(t testing.TB, client LLM, fb Feedback, cfg Config) *Agent {
 	t.Helper()
 
 	cfg.Model = cmp.Or(cfg.Model, testModel)
-	agt, err := New(t.Context(), cfg, m)
+	agt, err := New(t.Context(), cfg, client)
 	require.NoError(t, err)
 	agt.SetFeedback(fb)
 
@@ -1716,6 +1714,22 @@ func TestProcess(t *testing.T) {
 				assert.Equal(t, tc.expectedEffort, fake.requests[0].Effort)
 			})
 		}
+	})
+
+	t.Run("does not look up the interceptor's model for the first message", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "done"}}}
+		interceptor := func(context.Context, []llm.Message, string) Interception {
+			return Interception{Model: "large"}
+		}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{Model: "own", Interceptor: interceptor})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		_, err := agt.Process(t.Context(), "u1")
+		// then
+		require.NoError(t, err)
+		expected := []string{"own"}
+		assert.Equal(t, expected, fake.lookups)
 	})
 
 	t.Run("compacts against the window of the interceptor's model, which writes the summary", func(t *testing.T) {

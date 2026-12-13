@@ -37,8 +37,9 @@ type RunResult struct {
 	// Output is the command's output, one line per element, without newlines.
 	Output []string
 	// Truncated reports whether the command was stopped for exceeding
-	// [RunConfig.MaxOutputBytes]. Output then holds only the start, and ExitCode
-	// reflects the kill, not the command.
+	// [RunConfig.MaxOutputBytes]. Output then holds only the start. ExitCode is -1
+	// when the stop ended the command, or the command's own status when it exited
+	// by itself.
 	Truncated bool
 }
 

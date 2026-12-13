@@ -42,8 +42,8 @@ func (p *shellPack) Instructions() *mcp.Instruction {
 }
 
 // ShellTools registers "shell_run" in m, which runs a command line with
-// /bin/sh. Nothing is launched, so [ToolPack.Close] only unregisters. If
-// "shell_run" is already in m, ShellTools returns [mcp.ErrToolNameTaken].
+// /bin/sh. No server is started, so [ToolPack.Close] only unregisters. If
+// "shell_run" is already in m, ShellTools returns [tools.ErrToolNameTaken].
 //
 // Commands run with the program's authority: its whole filesystem, its
 // environment and any credentials in it. Register it only for a model you would

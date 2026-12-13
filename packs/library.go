@@ -38,7 +38,7 @@ type LibraryConfig struct {
 // "resolve-library-id" and "query-docs".
 //
 // If registration fails, the server is stopped before LibraryTools returns.
-// With [LibraryConfig.NoToolPrefix], that includes [mcp.ErrToolNameTaken] when
+// With [LibraryConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when
 // one of the tool names is already in m. If the server dies later, its tools are
 // removed from m.
 func LibraryTools(ctx context.Context, m *tools.ToolBox, cfg LibraryConfig) (ToolPack, error) {

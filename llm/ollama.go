@@ -24,7 +24,7 @@ type ollama struct {
 	maxTokens int
 }
 
-func newOllama(cfg Config) (*ollama, error) {
+func newOllama(cfg Config) *ollama {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = ollamaBaseURL
 	}
@@ -32,7 +32,7 @@ func newOllama(cfg Config) (*ollama, error) {
 	return &ollama{
 		client:    rest.NewClient(cfg.BaseURL),
 		maxTokens: cfg.MaxTokens,
-	}, nil
+	}
 }
 
 func (o *ollama) chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {

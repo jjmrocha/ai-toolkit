@@ -28,8 +28,10 @@ type Handler func(context.Context, map[string]any) (string, error)
 type Interceptor func(context.Context, llm.ToolCall) error
 
 // ToolBox pairs [llm.Tool] definitions with the handlers that run them.
-// [ToolBox.Add] registers a tool, [ToolBox.Tools] lists the definitions for the
-// model, and [ToolBox.Execute] runs a call the model made.
+// [ToolBox.Add] registers a tool, replacing one of the same name, and
+// [ToolBox.AddNew] registers it only when the name is free. [ToolBox.Tools]
+// lists the definitions for the model, and [ToolBox.Execute] runs a call the
+// model made.
 //
 // A ToolBox is safe for concurrent use. Tools can be added and removed while
 // other goroutines list or run them, which is what happens when an MCP server
@@ -93,17 +95,9 @@ func validToolNameRune(r rune) bool {
 // same name. It returns [ErrInvalidToolName], registering nothing, if
 // [ValidToolName] rejects tool.Name, and [ErrNilHandler] if handler is nil.
 func (tb *ToolBox) Add(tool llm.Tool, handler Handler) error {
-	if !ValidToolName(tool.Name) {
-		return fmt.Errorf("%w: %q", ErrInvalidToolName, tool.Name)
-	}
-
-	if handler == nil {
-		return fmt.Errorf("%w: %q", ErrNilHandler, tool.Name)
-	}
-
-	e := entry{
-		tool:    tool,
-		handler: handler,
+	e, err := newEntry(tool, handler)
+	if err != nil {
+		return err
 	}
 
 	tb.mu.Lock()
@@ -112,6 +106,38 @@ func (tb *ToolBox) Add(tool llm.Tool, handler Handler) error {
 	tb.tools[tool.Name] = e
 
 	return nil
+}
+
+// AddNew registers tool as [ToolBox.Add] does, but returns [ErrToolNameTaken],
+// registering nothing, if a tool of the same name is already registered.
+func (tb *ToolBox) AddNew(tool llm.Tool, handler Handler) error {
+	e, err := newEntry(tool, handler)
+	if err != nil {
+		return err
+	}
+
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+
+	if _, taken := tb.tools[tool.Name]; taken {
+		return fmt.Errorf("%w: %q", ErrToolNameTaken, tool.Name)
+	}
+
+	tb.tools[tool.Name] = e
+
+	return nil
+}
+
+func newEntry(tool llm.Tool, handler Handler) (entry, error) {
+	if !ValidToolName(tool.Name) {
+		return entry{}, fmt.Errorf("%w: %q", ErrInvalidToolName, tool.Name)
+	}
+
+	if handler == nil {
+		return entry{}, fmt.Errorf("%w: %q", ErrNilHandler, tool.Name)
+	}
+
+	return entry{tool: tool, handler: handler}, nil
 }
 
 // Remove unregisters the tool named name. It does nothing if there is none.
@@ -166,7 +192,7 @@ func (tb *ToolBox) Execute(ctx context.Context, call llm.ToolCall) (*llm.ToolMes
 	tb.mu.RUnlock()
 
 	if !ok {
-		return nil, ErrToolNotFound
+		return nil, fmt.Errorf("%w: %q", ErrToolNotFound, call.Name)
 	}
 
 	if interceptor != nil {

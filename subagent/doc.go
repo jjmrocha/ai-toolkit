@@ -1,38 +1,42 @@
-// Package subagent lets a program hand a task to a second agent with its own
-// conversation, and get back only the answer. A [Manager] holds the kinds of
-// sub-agent the program offers, each registered with [Manager.Register] as a
-// [Config]: its name, description and prompt, the [agent.Agent] that runs it,
-// and the tools and skills each run starts with. [Manager.Run] starts a
-// session on that agent, runs the task to its final answer and closes the
-// session.
+// Package subagent lets a program hand a task to a second agent, the sub-agent,
+// and get back only its final answer. A [Manager] holds the sub-agents the
+// program offers. [Manager.Register] adds one as a [Config]: its name,
+// description and prompt, the [agent.Agent] that runs it, and the tools and
+// skills each run starts with. [Manager.Run] starts a session on that agent,
+// runs the task to its final answer and closes the session.
 //
-// A child is an [agent.Agent], so it calls tools, loads skills and compacts its
-// context the way any agent does. Every run starts with a fresh conversation:
-// the child sees the task it was given and nothing of the conversation that
-// asked for it, or of earlier runs. Run blocks until the child answers.
+// A sub-agent runs on an [agent.Agent], so it calls tools, loads skills and
+// compacts its context the way any agent does. Every run starts with a new
+// conversation. The sub-agent sees the task it was given, but not the
+// conversation that asked for it, or earlier runs. Run blocks until the
+// sub-agent answers.
 //
 // To follow runs while they block, install a [Feedback] with
 // [Manager.SetFeedback]. It receives the start, end, tool calls and token usage
-// of every run, tagged with the sub-agent's name. For this, Run replaces the
-// child agent's [agent.Feedback].
+// of every run, with the sub-agent's name. For this, Run replaces the
+// [agent.Feedback] of the agent that runs the sub-agent.
 //
-// To review what a child did, install a [Debugger] with [Manager.SetDebugger].
-// It receives the child's whole conversation when a run ends: the system
-// message, the task, and every reply, tool call and tool result. A failed run
-// gives the conversation up to where the child stopped, with the error. It is
-// separate from the Feedback, so a UI that follows runs and a host that saves
-// them for review do not replace each other.
+// To review what a sub-agent did, install a [Debugger] with
+// [Manager.SetDebugger]. It receives the whole conversation when a run ends: the
+// system message, the task, and every reply, tool call and tool result. A failed
+// run gives the conversation up to where the sub-agent stopped, with the error.
+// The Debugger is separate from the Feedback, so a UI that follows runs and a
+// host that saves them can both be installed.
 //
-// The program supplies everything a child uses, the agent and its model
-// included, and nothing is inherited from the agent that asked. That has three
-// consequences. A [tools.Interceptor] set on another ToolBox does not cover a
-// child's calls, so set one on each sub-agent's ToolBox that needs a policy.
-// Giving a sub-agent the ToolBox the sub-agent tool is registered in lets its
-// children start children with no limit, and, if it has skills, removes that
-// ToolBox's skill tools when a child ends. And two runs at the same time must
-// not share a ToolBox with skills, whose skill tools the first to end would
-// remove. Sharing an [agent.Agent] is safe: [Manager.Run] refuses a second run
-// on an agent while the first is in progress, with [ErrAgentBusy], whatever
+// The program supplies everything a sub-agent uses, its agent and model
+// included. A sub-agent inherits nothing from the agent that asked for it. This
+// has three consequences:
+//
+//   - A [tools.Interceptor] set on another ToolBox does not cover a sub-agent's
+//     calls. Set one on the ToolBox of each sub-agent that needs a policy.
+//   - Do not give a sub-agent the ToolBox that holds the tool that starts
+//     sub-agents. It could then start sub-agents with no limit. If it has skills,
+//     the end of its run also removes the skill tools from that ToolBox.
+//   - Two runs at the same time must not share a ToolBox with skills. The first
+//     run to end removes the skill tools that the other still needs.
+//
+// Several sub-agents may share one [agent.Agent]. [Manager.Run] refuses a second
+// run on an agent while the first is in progress, with [ErrAgentBusy], whatever
 // names they were registered under.
 //
 // To let a model start sub-agents, register the tool with packs.SubAgentTools.

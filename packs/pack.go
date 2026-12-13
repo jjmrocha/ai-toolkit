@@ -1,7 +1,6 @@
 package packs
 
 import (
-	"fmt"
 	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -23,7 +22,8 @@ type ToolPack interface {
 	// Instructions returns usage guidance for the model, labeled by
 	// [mcp.Instruction.Name], or nil if the pack has none. It complements the tool
 	// descriptions. A pack served by an MCP server returns the server's handshake
-	// instructions or its own fixed text; the other packs return fixed text.
+	// instructions or text written for the pack. The other packs return text
+	// written for the pack, except [SubAgentTools], which has none.
 	Instructions() *mcp.Instruction
 }
 
@@ -42,12 +42,7 @@ func (r *registeredTools) register(m *tools.ToolBox, registrations []registratio
 	r.toolBox = m
 
 	for _, reg := range registrations {
-		if _, taken := m.Tool(reg.tool.Name); taken {
-			_ = r.Close()
-			return fmt.Errorf("%w: %q", mcp.ErrToolNameTaken, reg.tool.Name)
-		}
-
-		if err := m.Add(reg.tool, reg.handler); err != nil {
+		if err := m.AddNew(reg.tool, reg.handler); err != nil {
 			_ = r.Close()
 			return err
 		}

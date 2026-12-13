@@ -50,7 +50,8 @@ type ProcessConfig struct {
 
 // Process is a running child process whose stdout, and optionally stderr,
 // arrives line by line on [Process.Output]. Create one with [NewProcess] and
-// release it with [Process.Close].
+// release it with [Process.Close]. A process whose output ends while it is still
+// running is stopped, as Close does.
 type Process struct {
 	cmd        *exec.Cmd
 	allowInput bool
@@ -96,6 +97,8 @@ func NewProcess(cfg ProcessConfig) (*Process, error) {
 	}
 
 	if err := cmd.Start(); err != nil {
+		_ = reader.Close()
+
 		return nil, fmt.Errorf("fail to start process: %w", err)
 	}
 

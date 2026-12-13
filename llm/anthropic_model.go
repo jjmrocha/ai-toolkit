@@ -92,7 +92,6 @@ type anthropicUsage struct {
 }
 
 type anthropicModel struct {
-	ID             string                     `json:"id"`
 	MaxInputTokens int                        `json:"max_input_tokens"`
 	Capabilities   anthropicModelCapabilities `json:"capabilities"`
 }

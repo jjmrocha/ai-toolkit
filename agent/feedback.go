@@ -9,8 +9,9 @@ import (
 
 // Feedback receives an [Agent]'s events as they happen, so a caller can follow
 // progress without affecting the conversation. Methods are called from inside
-// [Agent.Process] and must not block. [New] installs [NopFeedback]; pass
-// [NewStdoutFeedback] to [Agent.SetFeedback] to print events.
+// the [Agent] method that causes the event, such as [Agent.Process], and must
+// not block. [New] installs [NopFeedback]; pass [NewStdoutFeedback] to
+// [Agent.SetFeedback] to print events.
 type Feedback interface {
 	// ToolCalled fires just before the agent runs the named tool, with the
 	// arguments the model passed: nil when there are none, and with JSON types, so
@@ -25,17 +26,18 @@ type Feedback interface {
 	// before [Feedback.TokensUsed] for it. It never fires for empty text or for
 	// the final answer, which is in [Response.Content].
 	InterimTextReceived(content string)
-	// ContextCompacted fires when the conversation is compacted (see
-	// Config.CompactionThresholdPercent).
+	// ContextCompacted fires when older turns have been replaced by their summary,
+	// in [Agent.Process] or [Agent.CompactContext].
 	ContextCompacted()
-	// ContextCompactionFailed fires when the summarizing model call fails, with
-	// that call's error. The conversation is left as it was, and compaction is
-	// tried again after the next completed turn.
+	// ContextCompactionFailed fires when the model call that writes the summary
+	// fails, with that call's error. The conversation is left as it was.
+	// [Agent.Process] goes on with the round, and tries again in a later call.
 	ContextCompactionFailed(err error)
 	// TokensUsed fires after each response, the final answer included, so token
 	// usage can be tracked while the round runs. totalTokens is that response's
 	// total. cacheReadTokens is the part of that response's prompt read from the
-	// prompt cache.
+	// prompt cache. The model call that writes a compaction summary does not fire
+	// it.
 	TokensUsed(totalTokens, cacheReadTokens int)
 	// SessionReset fires when [Agent.ResetSession] clears a session.
 	SessionReset()

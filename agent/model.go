@@ -10,9 +10,10 @@ import (
 type Metadata struct {
 	// Stats is the final reply's token usage, not the whole round's.
 	llm.Stats
-	// Iterations is the number of model/tool rounds before the final reply.
+	// Iterations is the number of model calls before the final reply. Each one
+	// asked for tools.
 	Iterations int
-	// ToolCalls is the number of tools run in the round.
+	// ToolCalls is the number of tool calls in the round, failed ones included.
 	ToolCalls int
 	// StopReason is the provider's own reason the final reply stopped, such as
 	// "end_turn" or "max_tokens". A reply cut short shows the provider's length
@@ -24,7 +25,8 @@ type Metadata struct {
 	// Effort is the reasoning effort of the final reply. Empty when the model
 	// client did not set it on the reply.
 	Effort llm.Effort
-	// LLMDuration is the time spent in model calls.
+	// LLMDuration is the time spent in the round's model calls. It leaves out the
+	// call that writes a compaction summary.
 	LLMDuration time.Duration
 	// ToolDuration is the time spent running tools.
 	ToolDuration time.Duration

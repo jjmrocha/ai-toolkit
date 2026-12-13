@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -135,6 +136,75 @@ func TestToolBoxAdd(t *testing.T) {
 		assert.ErrorIs(t, err, ErrNilHandler)
 		assert.Empty(t, box.Tools())
 	})
+}
+
+func TestToolBoxAddNew(t *testing.T) {
+	t.Run("registers a tool under a free name", func(t *testing.T) {
+		// given
+		box := NewToolBox()
+		expected := llm.Tool{Name: "read", Description: "reads a file"}
+		// when
+		err := box.AddNew(expected, noopHandler)
+		// then
+		require.NoError(t, err)
+		result, _ := box.Tool("read")
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("returns ErrToolNameTaken and keeps the first tool for a taken name", func(t *testing.T) {
+		// given
+		box := NewToolBox()
+		expected := llm.Tool{Name: "read", Description: "reads a file"}
+		require.NoError(t, box.Add(expected, noopHandler))
+		// when
+		err := box.AddNew(llm.Tool{Name: "read", Description: "reads a page"}, noopHandler)
+		// then
+		require.ErrorIs(t, err, ErrToolNameTaken)
+		result, _ := box.Tool("read")
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("registers only one of many concurrent tools with the same name", func(t *testing.T) {
+		// given
+		box := NewToolBox()
+		var (
+			wg     sync.WaitGroup
+			result atomic.Int32
+		)
+		// when
+		for range 50 {
+			wg.Go(func() {
+				if box.AddNew(llm.Tool{Name: "read"}, noopHandler) == nil {
+					result.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		// then
+		assert.Equal(t, int32(1), result.Load())
+	})
+
+	errorCases := []struct {
+		name     string
+		tool     llm.Tool
+		handler  Handler
+		expected error
+	}{
+		{name: "rejects an invalid name", tool: llm.Tool{Name: "read file"}, handler: noopHandler, expected: ErrInvalidToolName},
+		{name: "rejects a nil handler", tool: llm.Tool{Name: "read"}, expected: ErrNilHandler},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			box := NewToolBox()
+			// when
+			err := box.AddNew(tc.tool, tc.handler)
+			// then
+			require.ErrorIs(t, err, tc.expected)
+			assert.Empty(t, box.Tools())
+		})
+	}
 }
 
 func TestToolBoxRemove(t *testing.T) {
@@ -301,6 +371,7 @@ func TestToolBoxExecute(t *testing.T) {
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrToolNotFound)
+		assert.ErrorContains(t, err, "missing")
 	})
 
 	t.Run("wraps the handler error", func(t *testing.T) {

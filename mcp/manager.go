@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -119,7 +120,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 
 	cfg, ok := m.configs[name]
 	if !ok {
-		return ErrMCPNotRegistered
+		return fmt.Errorf("%w: %q", ErrMCPNotRegistered, name)
 	}
 
 	if client, ok := m.clients[name]; ok {
@@ -149,7 +150,7 @@ func (m *Manager) Stop(name string) error {
 	defer m.mu.Unlock()
 
 	if _, ok := m.configs[name]; !ok {
-		return ErrMCPNotRegistered
+		return fmt.Errorf("%w: %q", ErrMCPNotRegistered, name)
 	}
 
 	client, ok := m.clients[name]

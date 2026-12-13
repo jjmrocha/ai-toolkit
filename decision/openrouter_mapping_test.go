@@ -94,15 +94,13 @@ func TestFromORToResponse(t *testing.T) {
 		// given
 		apiResp := orDecisionResponse{
 			Answers: map[string]orAnswer{
-				"is_bug": {Type: "noul", Noul: 0.96},
+				"is_bug": {Noul: 0.96},
 				"team": {
-					Type:          "choice",
 					Choice:        "payments",
 					Confidence:    0.67,
 					Probabilities: map[string]float64{"payments": 0.78, "frontend": 0.22},
 				},
 				"urgency": {
-					Type:          "score",
 					Score:         1.99,
 					Confidence:    0.99,
 					Probabilities: map[string]float64{"0": 0, "1": 0.01, "2": 0.99},
@@ -135,7 +133,7 @@ func TestFromORToResponse(t *testing.T) {
 
 	t.Run("a question is left unanswered", func(t *testing.T) {
 		// given
-		apiResp := orDecisionResponse{Answers: map[string]orAnswer{"is_bug": {Type: "noul", Noul: 0.96}}}
+		apiResp := orDecisionResponse{Answers: map[string]orAnswer{"is_bug": {Noul: 0.96}}}
 		// when
 		result, err := fromORToResponse(apiResp, questions)
 		// then
@@ -146,7 +144,6 @@ func TestFromORToResponse(t *testing.T) {
 	t.Run("a score answer without a legend takes it from the question", func(t *testing.T) {
 		// given
 		answer := orAnswer{
-			Type:          "score",
 			Score:         1.99,
 			Confidence:    0.99,
 			Probabilities: map[string]float64{"0": 0, "1": 0.01, "2": 0.99},
@@ -168,7 +165,6 @@ func TestFromORToResponse(t *testing.T) {
 	t.Run("a score answer that skips a level reports it as zero", func(t *testing.T) {
 		// given
 		answer := orAnswer{
-			Type:          "score",
 			Score:         1.2,
 			Probabilities: map[string]float64{"0": 0.4, "2": 0.6},
 		}
@@ -192,14 +188,12 @@ func TestFromORToResponse(t *testing.T) {
 		{
 			name: "a score level key is not a number",
 			answer: orAnswer{
-				Type:          "score",
 				Probabilities: map[string]float64{"first": 1},
 			},
 		},
 		{
 			name: "a score level key is out of range",
 			answer: orAnswer{
-				Type:          "score",
 				Probabilities: map[string]float64{"0": 0.5, "7": 0.5},
 			},
 		},

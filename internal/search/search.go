@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,7 +80,7 @@ type Result struct {
 // reported with [filepath.ErrBadPattern] once a file name reaches the part that
 // does not parse.
 func Files(ctx context.Context, cfg Config) (*Result, error) {
-	limit := 0
+	limit := math.MaxInt
 	if cfg.MaxMatches > 0 {
 		limit = cfg.MaxMatches + 1
 	}
@@ -89,7 +90,7 @@ func Files(ctx context.Context, cfg Config) (*Result, error) {
 		return nil, err
 	}
 
-	if limit > 0 && len(matches) == limit {
+	if len(matches) == limit {
 		return &Result{Matches: matches[:cfg.MaxMatches], Truncated: true}, nil
 	}
 
@@ -129,15 +130,10 @@ func walkMatches(ctx context.Context, cfg Config, limit int) ([]Match, error) {
 			return nil
 		}
 
-		budget := 0
-		if limit > 0 {
-			budget = limit - len(matches)
-		}
-
-		found := searchFile(cfg.Root, path, cfg.Pattern, cfg.MaxTextBytes, budget)
+		found := searchFile(cfg, path, limit-len(matches))
 		matches = append(matches, found...)
 
-		if limit > 0 && len(matches) == limit {
+		if len(matches) == limit {
 			return fs.SkipAll
 		}
 
@@ -155,8 +151,8 @@ func matchesGlob(glob string, name string) (bool, error) {
 	return filepath.Match(glob, name)
 }
 
-func searchFile(root *os.Root, name string, pattern *regexp.Regexp, maxText int, budget int) []Match {
-	file, err := root.Open(name)
+func searchFile(cfg Config, name string, limit int) []Match {
+	file, err := cfg.Root.Open(name)
 	if err != nil {
 		return nil
 	}
@@ -180,11 +176,11 @@ func searchFile(root *os.Root, name string, pattern *regexp.Regexp, maxText int,
 	scanner.Buffer(nil, maxSearchLineSize)
 
 	for line := 1; scanner.Scan(); line++ {
-		if !pattern.Match(scanner.Bytes()) {
+		if !cfg.Pattern.Match(scanner.Bytes()) {
 			continue
 		}
 
-		text, truncated := elide(scanner.Text(), maxText)
+		text, truncated := elide(scanner.Text(), cfg.MaxTextBytes)
 
 		match := Match{
 			Path:      filepath.FromSlash(name),
@@ -194,7 +190,7 @@ func searchFile(root *os.Root, name string, pattern *regexp.Regexp, maxText int,
 		}
 		matches = append(matches, match)
 
-		if budget > 0 && len(matches) == budget {
+		if len(matches) == limit {
 			return matches
 		}
 	}

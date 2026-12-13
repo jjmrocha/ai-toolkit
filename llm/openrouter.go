@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,13 +86,8 @@ func isORInFlightBudgetExhausted(resp *resty.Response, _ error) bool {
 		return false
 	}
 
-	raw := resp.RawBody()
-	message, _ := io.ReadAll(raw)
-	_ = raw.Close()
-	resp.RawResponse.Body = io.NopCloser(bytes.NewReader(message))
-
 	var apiErr orErrorResponse
-	_ = json.Unmarshal(message, &apiErr)
+	_ = json.Unmarshal(rest.BufferBody(resp), &apiErr)
 	return apiErr.Error.Metadata.Reason == openrouterInFlightBudgetExhausted
 }
 

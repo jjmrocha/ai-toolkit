@@ -31,7 +31,8 @@ func yfinanceMCPConfig() mcp.ClientConfig {
 // FinanceConfig holds the choices [FinanceTools] starts yfmcp with.
 type FinanceConfig struct {
 	// NoToolPrefix registers the tools under their own names, such as
-	// "yfinance_get_price_history", instead of "yfinance__yfinance_get_price_history". It sets
+	// "yfinance_get_price_history", instead of
+	// "yfinance__yfinance_get_price_history". It sets
 	// [mcp.ClientConfig.NoToolPrefix].
 	NoToolPrefix bool
 }
@@ -50,7 +51,7 @@ type FinanceConfig struct {
 // the tools as they are registered.
 //
 // If registration fails, the server is stopped before FinanceTools returns.
-// With [FinanceConfig.NoToolPrefix], that includes [mcp.ErrToolNameTaken] when
+// With [FinanceConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when
 // one of the tool names is already in m. If the server dies later, its tools are
 // removed from m.
 func FinanceTools(ctx context.Context, m *tools.ToolBox, cfg FinanceConfig) (ToolPack, error) {

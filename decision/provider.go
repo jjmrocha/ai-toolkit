@@ -13,6 +13,5 @@ const ProviderOpenRouter Provider = "openrouter"
 const ProviderOllama Provider = "ollama"
 
 type decisionProvider interface {
-	ask(context.Context, Request) (*Response, error)
-	currentModel() string
+	ask(ctx context.Context, model string, req Request) (*Response, error)
 }

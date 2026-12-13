@@ -116,7 +116,7 @@ func (p *filePack) Close() error {
 //
 // [ToolPack.Close] removes the tools and closes the folder. FileTools returns an
 // error, and registers nothing, if the folder cannot be opened, and
-// [mcp.ErrToolNameTaken] if one of the tool names is already in m.
+// [tools.ErrToolNameTaken] if one of the tool names is already in m.
 //
 // The confinement is [os.Root]: a path that climbs out, is absolute, or leaves
 // through a symbolic link is refused. That is what separates this pack from

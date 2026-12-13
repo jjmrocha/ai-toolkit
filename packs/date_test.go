@@ -100,7 +100,7 @@ func TestDateTools(t *testing.T) {
 		// when
 		pack, err := DateTools(toolBox)
 		// then
-		require.ErrorIs(t, err, mcp.ErrToolNameTaken)
+		require.ErrorIs(t, err, tools.ErrToolNameTaken)
 		assert.Nil(t, pack)
 		expected := []string{currentTimeToolName}
 		result := fn.Map(toolBox.Tools(), func(tool llm.Tool) string { return tool.Name })

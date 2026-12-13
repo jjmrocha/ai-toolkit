@@ -44,9 +44,9 @@ func (p *datePack) Instructions() *mcp.Instruction {
 // A model has no clock; a date it writes without these tools comes from its
 // training data. Register the pack wherever a date reaches the answer.
 //
-// Nothing is launched, so [ToolPack.Close] only unregisters. If one of the tool
-// names is already in m, DateTools returns [mcp.ErrToolNameTaken] and registers
-// nothing.
+// No server is started, so [ToolPack.Close] only unregisters. If one of the tool
+// names is already in m, DateTools returns [tools.ErrToolNameTaken] and
+// registers nothing.
 func DateTools(m *tools.ToolBox) (ToolPack, error) {
 	return dateTools(m, time.Now)
 }

@@ -363,7 +363,7 @@ func TestFromAnthropicToAssistantMessage(t *testing.T) {
 func TestFromAnthropicToModelInfo(t *testing.T) {
 	t.Run("maps the requested id as the name and the context size", func(t *testing.T) {
 		// given
-		model := anthropicModel{ID: "claude-opus-4-8", MaxInputTokens: 1000000}
+		model := anthropicModel{MaxInputTokens: 1000000}
 		// when
 		result, err := fromAnthropicToModelInfo(model, "claude-opus-4-8")
 		// then
@@ -381,7 +381,6 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 			Capabilities: Capabilities{Tools: true, Reasoning: true, ReasoningRequired: true, Images: true},
 		}
 		model := anthropicModel{
-			ID:             "claude-opus-4-8",
 			MaxInputTokens: 1000000,
 			Capabilities: anthropicModelCapabilities{
 				Thinking:   anthropicSupport{Supported: true},
@@ -398,7 +397,7 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 	t.Run("reports only tools and the required reasoning when thinking and image input are not supported", func(t *testing.T) {
 		// given
 		expected := Capabilities{Tools: true, ReasoningRequired: true}
-		model := anthropicModel{ID: "claude-opus-4-8", MaxInputTokens: 1000000}
+		model := anthropicModel{MaxInputTokens: 1000000}
 		// when
 		result, err := fromAnthropicToModelInfo(model, "claude-opus-4-8")
 		// then
@@ -408,7 +407,7 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 
 	t.Run("returns ErrMissingContextLength when no context size is reported", func(t *testing.T) {
 		// given
-		model := anthropicModel{ID: "claude-opus-4-8"}
+		model := anthropicModel{}
 		// when
 		result, err := fromAnthropicToModelInfo(model, "claude-opus-4-8")
 		// then

@@ -14,7 +14,6 @@ const (
 )
 
 type openrouter struct {
-	model  string
 	client *resty.Client
 }
 
@@ -31,14 +30,13 @@ func newOpenRouter(cfg Config) (*openrouter, error) {
 		SetAuthToken(cfg.APIKey)
 
 	return &openrouter{
-		model:  cfg.Model,
 		client: client,
 	}, nil
 }
 
-func (o *openrouter) ask(ctx context.Context, req Request) (*Response, error) {
+func (o *openrouter) ask(ctx context.Context, model string, req Request) (*Response, error) {
 	request := orDecisionRequest{
-		Model:     o.model,
+		Model:     model,
 		State:     req.State,
 		Questions: toORQuestions(req.Questions),
 	}
@@ -58,8 +56,4 @@ func (o *openrouter) ask(ctx context.Context, req Request) (*Response, error) {
 	}
 
 	return fromORToResponse(apiResp, req.Questions)
-}
-
-func (o *openrouter) currentModel() string {
-	return o.model
 }

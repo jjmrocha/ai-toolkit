@@ -14,14 +14,14 @@ func turn(user, assistant string) []llm.Message {
 	}
 }
 
-func TestRecentTurnsStart(t *testing.T) {
+func TestLastTurnStart(t *testing.T) {
 	t.Run("keeps only the last turn, returning its user index", func(t *testing.T) {
 		// given
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		msgs = append(msgs, turn("u1", "a1")...)
 		msgs = append(msgs, turn("u2", "a2")...)
 		// when
-		result := recentTurnsStart(msgs)
+		result := lastTurnStart(msgs)
 		// then
 		assert.Equal(t, 3, result)
 		assert.IsType(t, llm.UserMessage{}, msgs[result])
@@ -39,7 +39,7 @@ func TestRecentTurnsStart(t *testing.T) {
 			llm.AssistantMessage{Content: "a2"},
 		}
 		// when
-		result := recentTurnsStart(msgs)
+		result := lastTurnStart(msgs)
 		// then
 		assert.Equal(t, 3, result)
 	})
@@ -49,7 +49,7 @@ func TestRecentTurnsStart(t *testing.T) {
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		msgs = append(msgs, turn("u1", "a1")...)
 		// when
-		result := recentTurnsStart(msgs)
+		result := lastTurnStart(msgs)
 		// then
 		assert.Equal(t, 1, result)
 	})
@@ -58,14 +58,14 @@ func TestRecentTurnsStart(t *testing.T) {
 		// given
 		msgs := []llm.Message{llm.SystemMessage{Content: "sys"}}
 		// when
-		result := recentTurnsStart(msgs)
+		result := lastTurnStart(msgs)
 		// then
 		assert.Equal(t, 0, result)
 	})
 
 	t.Run("returns negative one for an empty conversation", func(t *testing.T) {
 		// when
-		result := recentTurnsStart(nil)
+		result := lastTurnStart(nil)
 		// then
 		assert.Equal(t, -1, result)
 	})

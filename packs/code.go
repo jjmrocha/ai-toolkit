@@ -154,7 +154,7 @@ func serenaMCPConfig(cfg CodingConfig) mcp.ClientConfig {
 // without the prefix.
 //
 // If registration fails, the server is stopped before CodingTools returns.
-// With [CodingConfig.NoToolPrefix], that includes [mcp.ErrToolNameTaken] when
+// With [CodingConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when
 // one of Serena's tool names is already in m. If the server dies later, its
 // tools are removed from m.
 func CodingTools(ctx context.Context, m *tools.ToolBox, cfg CodingConfig) (ToolPack, error) {

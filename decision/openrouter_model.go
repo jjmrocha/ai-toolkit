@@ -18,7 +18,6 @@ type orDecisionResponse struct {
 }
 
 type orAnswer struct {
-	Type          string             `json:"type"`
 	Noul          float64            `json:"noul"`
 	Choice        string             `json:"choice"`
 	Score         float64            `json:"score"`

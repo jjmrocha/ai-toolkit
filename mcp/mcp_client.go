@@ -32,6 +32,8 @@ type Client struct {
 	session  *sdk.ClientSession
 	requests *pendingRequest
 
+	registering sync.Mutex
+
 	mu        sync.Mutex
 	connected bool
 	toolBox   *tools.ToolBox
@@ -53,9 +55,9 @@ type Client struct {
 //
 // The server runs until [Client.Close], which removes its tools from tb again.
 // It returns [ErrNameRequired] or [ErrCommandRequired] if cfg is incomplete,
-// [ErrToolNameTaken] if [ClientConfig.NoToolPrefix] is set and a tool name is
-// already in tb, or an error if the server fails to start, the handshake fails
-// or its tools cannot be registered. On a registration error the server is
+// [tools.ErrToolNameTaken] if [ClientConfig.NoToolPrefix] is set and a tool name
+// is already in tb, or an error if the server fails to start, the handshake
+// fails or its tools cannot be registered. On a registration error the server is
 // stopped before NewClient returns.
 func NewClient(ctx context.Context, cfg ClientConfig, tb *tools.ToolBox) (*Client, error) {
 	if err := cfg.validate(); err != nil {
@@ -76,7 +78,11 @@ func NewClient(ctx context.Context, cfg ClientConfig, tb *tools.ToolBox) (*Clien
 		return c, nil
 	}
 
-	if err := c.registerTools(ctx, tb); err != nil {
+	c.mu.Lock()
+	c.toolBox = tb
+	c.mu.Unlock()
+
+	if err := c.registerTools(ctx); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -100,17 +106,17 @@ func (c *Client) disconnected() {
 
 func (c *Client) refreshTools(parent context.Context) {
 	c.mu.Lock()
-	tb := c.toolBox
+	hasToolBox := c.toolBox != nil
 	c.mu.Unlock()
 
-	if tb == nil {
+	if !hasToolBox {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(parent, listToolsTimeout)
 	defer cancel()
 
-	_ = c.registerTools(ctx, tb)
+	_ = c.registerTools(ctx)
 }
 
 // Connected reports whether the server process is still running. It is false
@@ -147,10 +153,13 @@ func (c *Client) Close() {
 	c.disconnected()
 }
 
-func (c *Client) registerTools(ctx context.Context, tb *tools.ToolBox) error {
+func (c *Client) registerTools(ctx context.Context) error {
 	if !c.supportsTools() {
 		return nil
 	}
+
+	c.registering.Lock()
+	defer c.registering.Unlock()
 
 	serverTools, err := c.listTools(ctx)
 	if err != nil {
@@ -168,6 +177,8 @@ func (c *Client) registerTools(ctx context.Context, tb *tools.ToolBox) error {
 
 	registered := make([]string, 0, len(serverTools))
 
+	var clashes error
+
 	for _, tool := range serverTools {
 		serverName := tool.Name
 
@@ -177,31 +188,25 @@ func (c *Client) registerTools(ctx context.Context, tb *tools.ToolBox) error {
 
 		tool.Name = c.toolName(serverName, registered)
 
-		if err := c.addTool(tb, tool, c.makeHandler(serverName)); err != nil {
-			for _, name := range registered {
-				tb.Remove(name)
-			}
-
-			return err
+		if err := c.addTool(tool, c.makeHandler(serverName)); err != nil {
+			clashes = errors.Join(clashes, err)
+			continue
 		}
 
 		registered = append(registered, tool.Name)
 	}
 
-	c.toolBox = tb
 	c.tools = registered
 
-	return nil
+	return clashes
 }
 
-func (c *Client) addTool(tb *tools.ToolBox, tool llm.Tool, handler tools.Handler) error {
+func (c *Client) addTool(tool llm.Tool, handler tools.Handler) error {
 	if c.config.NoToolPrefix {
-		if _, taken := tb.Tool(tool.Name); taken {
-			return fmt.Errorf("%w: %q", ErrToolNameTaken, tool.Name)
-		}
+		return c.toolBox.AddNew(tool, handler)
 	}
 
-	return tb.Add(tool, handler)
+	return c.toolBox.Add(tool, handler)
 }
 
 // CallTool calls the server's tool named tool with args and returns its text

@@ -56,12 +56,16 @@ func newLLM(provider llmProvider) (*LLM, error) {
 // values the request named, with an empty effort turned into [EffortOff]. It
 // returns [ErrMissingModel] when request.Model is empty and [ErrInvalidEffort]
 // for an unknown effort, without sending a request, or the provider's error.
+//
+// Chat retries a request up to 5 times when the provider limits the rate or
+// answers with a server error. It fails when a reply takes more than 5 minutes to start, or
+// stops sending data for 5 minutes. Use ctx to set a shorter limit.
 func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage, error) {
 	if request.Model == "" {
 		return nil, ErrMissingModel
 	}
 
-	effort, err := request.Effort.validated()
+	effort, err := request.Effort.Normalize()
 	if err != nil {
 		return nil, err
 	}
@@ -77,28 +81,15 @@ func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage,
 }
 
 // ModelInfo asks the provider for the provider, id, context window and
-// [Capabilities] of each model in models, and returns them keyed by model id,
-// each a new copy. Only ids not looked up before send a request, and
-// concurrent lookups of one id share it. An empty models returns an empty map.
-// It returns [ErrMissingModel] for an empty id, the provider's error, such as
-// [ErrModelNotFound] or [ErrMissingContextLength], which names the model, or
-// ctx's error when ctx ends first. Errors are not kept, so a later call asks
-// again. The map is then nil.
-func (l *LLM) ModelInfo(ctx context.Context, models []string) (map[string]*ModelInfo, error) {
-	infos := make(map[string]*ModelInfo, len(models))
-
-	for _, model := range models {
-		if model == "" {
-			return nil, ErrMissingModel
-		}
-
-		info, err := l.modelInfo.GetWithContext(ctx, model)
-		if err != nil {
-			return nil, err
-		}
-
-		infos[model] = &info
+// [Capabilities] of model. Only an id not looked up before sends a request, and
+// concurrent lookups of one id share it. It returns [ErrMissingModel] for an
+// empty id, the provider's error, such as [ErrModelNotFound] or
+// [ErrMissingContextLength], which names the model, or ctx's error when ctx ends
+// first. Errors are not kept, so a later call asks again.
+func (l *LLM) ModelInfo(ctx context.Context, model string) (ModelInfo, error) {
+	if model == "" {
+		return ModelInfo{}, ErrMissingModel
 	}
 
-	return infos, nil
+	return l.modelInfo.GetWithContext(ctx, model)
 }

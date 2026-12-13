@@ -13,14 +13,14 @@ import (
 	"github.com/jjmrocha/go-algo/token"
 )
 
-// Model is the chat client an [Agent] runs on. [llm.LLM] implements it.
-type Model interface {
+// LLM is the chat client an [Agent] runs on. [llm.LLM] implements it.
+type LLM interface {
 	// Chat sends request to the model it names and returns the reply.
 	Chat(ctx context.Context, request llm.ChatRequest) (*llm.AssistantMessage, error)
-	// ModelInfo returns the details of each model in models, keyed by model id.
-	// The agent uses the context window to decide when to compact. A ContextSize
-	// of 0 turns automatic compaction off.
-	ModelInfo(ctx context.Context, models []string) (map[string]*llm.ModelInfo, error)
+	// ModelInfo returns the details of model. The agent uses the context window
+	// to decide when to compact. A ContextSize of 0 turns automatic compaction
+	// off.
+	ModelInfo(ctx context.Context, model string) (llm.ModelInfo, error)
 }
 
 // Agent runs a tool-calling chat loop against an LLM and holds one session's
@@ -28,7 +28,7 @@ type Model interface {
 // methods.
 type Agent struct {
 	config    Config
-	model     Model
+	llm       LLM
 	modelInfo llm.ModelInfo
 	effort    llm.Effort
 	toolBox   *tools.ToolBox
@@ -38,15 +38,15 @@ type Agent struct {
 	sessionID string
 }
 
-// New creates an [Agent] that runs on model, usually an [llm.LLM], with
+// New creates an [Agent] that runs on client, usually an [llm.LLM], with
 // Config.Model and Config.Effort, and with [NopFeedback]; use
 // [Agent.SetFeedback] with [NewStdoutFeedback] to print events. It looks up
-// Config.Model's details through model, using ctx. It returns [ErrNoLLM] when
-// model is nil, [ErrInvalidThreshold] when Config.CompactionThresholdPercent is
+// Config.Model's details through client, using ctx. It returns [ErrNoLLM] when
+// client is nil, [ErrInvalidThreshold] when Config.CompactionThresholdPercent is
 // outside 0 to 100, [llm.ErrMissingModel] when Config.Model is empty,
 // [llm.ErrInvalidEffort] for an unknown Config.Effort, or the lookup's error.
-func New(ctx context.Context, cfg Config, model Model) (*Agent, error) {
-	if model == nil {
+func New(ctx context.Context, cfg Config, client LLM) (*Agent, error) {
+	if client == nil {
 		return nil, ErrNoLLM
 	}
 
@@ -58,48 +58,31 @@ func New(ctx context.Context, cfg Config, model Model) (*Agent, error) {
 		cfg.CompactionThresholdPercent = defaultCompactionThresholdPercent
 	}
 
-	effort, err := validEffort(cfg.Effort)
+	effort, err := cfg.Effort.Normalize()
 	if err != nil {
 		return nil, err
 	}
 
-	info, err := lookupModel(ctx, model, cfg.Model)
+	info, err := lookupModel(ctx, client, cfg.Model)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Agent{
 		config:    cfg,
-		model:     model,
-		modelInfo: *info,
+		llm:       client,
+		modelInfo: info,
 		effort:    effort,
 		feedback:  NopFeedback{},
 	}, nil
 }
 
-func lookupModel(ctx context.Context, model Model, id string) (*llm.ModelInfo, error) {
+func lookupModel(ctx context.Context, client LLM, id string) (llm.ModelInfo, error) {
 	if id == "" {
-		return nil, llm.ErrMissingModel
+		return llm.ModelInfo{}, llm.ErrMissingModel
 	}
 
-	infos, err := model.ModelInfo(ctx, []string{id})
-	if err != nil {
-		return nil, err
-	}
-
-	return infos[id], nil
-}
-
-func validEffort(e llm.Effort) (llm.Effort, error) {
-	if err := e.Validate(); err != nil {
-		return "", err
-	}
-
-	if e == "" {
-		return llm.EffortOff, nil
-	}
-
-	return e, nil
+	return client.ModelInfo(ctx, id)
 }
 
 // ModelInfo returns the details of the model the agent uses: its provider, id,
@@ -120,12 +103,12 @@ func (a *Agent) Effort() llm.Effort {
 // turn. It returns the details. It returns [llm.ErrMissingModel] when model is
 // empty, or the lookup's error, and then keeps the current model.
 func (a *Agent) ChangeModel(ctx context.Context, model string) (*llm.ModelInfo, error) {
-	info, err := lookupModel(ctx, a.model, model)
+	info, err := lookupModel(ctx, a.llm, model)
 	if err != nil {
 		return nil, err
 	}
 
-	a.modelInfo = *info
+	a.modelInfo = info
 
 	return a.ModelInfo(), nil
 }
@@ -134,7 +117,7 @@ func (a *Agent) ChangeModel(ctx context.Context, model string) (*llm.ModelInfo, 
 // returns [llm.ErrInvalidEffort], and changes nothing, when e is not a known
 // [llm.Effort].
 func (a *Agent) ChangeEffort(e llm.Effort) error {
-	effort, err := validEffort(e)
+	effort, err := e.Normalize()
 	if err != nil {
 		return err
 	}
@@ -252,7 +235,7 @@ func (a *Agent) Close() {
 
 // Messages returns a copy of the conversation as the model sees it: the system
 // message (the prompt plus any skill catalog), then every later turn, with
-// turns folded by [Agent.CompactContext] shown as their summary. Pass it to
+// compacted turns shown as their summary. Pass it to
 // SessionConfig.Messages to resume the conversation later. It returns nil when
 // there is no session.
 func (a *Agent) Messages() []llm.Message {
@@ -275,9 +258,10 @@ func (a *Agent) SetFeedback(fb Feedback) {
 	a.feedback = fb
 }
 
-// Process runs one round: it appends userInput, if not empty, and calls the
-// model again and again, running every tool it asks for and feeding back the
-// results, until it replies without asking for tools. It returns that reply as
+// Process runs one round. It appends userInput, if not empty, and calls the
+// model. While the model asks for tools, Process runs them, sends back the
+// results and calls the model again. The round ends with the first reply that
+// asks for no tools. It returns that reply as
 // a [Response] with token usage and timing in [Metadata]. A failing tool is
 // reported to the model as its error text, so the model can recover and the
 // round goes on.
@@ -326,7 +310,7 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		request.Messages = a.messages
 
 		start := time.Now()
-		response, err := a.model.Chat(ctx, request)
+		response, err := a.llm.Chat(ctx, request)
 		metadata.LLMDuration += time.Since(start)
 
 		if err != nil {
@@ -350,10 +334,15 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 }
 
 func (a *Agent) compactIfNeeded(ctx context.Context, model string, effort llm.Effort) {
+	lastReply, ok := a.messages[len(a.messages)-1].(llm.AssistantMessage)
+	if !ok {
+		return
+	}
+
 	contextSize := a.modelInfo.ContextSize
 
 	if model != a.modelInfo.Name {
-		info, err := lookupModel(ctx, a.model, model)
+		info, err := lookupModel(ctx, a.llm, model)
 		if err != nil {
 			return
 		}
@@ -361,10 +350,8 @@ func (a *Agent) compactIfNeeded(ctx context.Context, model string, effort llm.Ef
 		contextSize = info.ContextSize
 	}
 
-	lastReply, ok := a.messages[len(a.messages)-1].(llm.AssistantMessage)
 	threshold := contextSize * a.config.CompactionThresholdPercent / 100
-
-	if !ok || threshold == 0 || lastReply.Stats.TotalTokens <= threshold {
+	if threshold == 0 || lastReply.Stats.TotalTokens <= threshold {
 		return
 	}
 
@@ -447,14 +434,15 @@ func toolMessage(call llm.ToolCall, result *llm.ToolMessage, err error) llm.Tool
 // the last turn as they are. The agent's current model and effort write the
 // summary. [Agent.Process] compacts on its own when the context window fills up;
 // call CompactContext to cut token cost sooner. It returns nil, and changes
-// nothing, when there is nothing to summarize. When the summarizing model call fails, it
-// leaves the conversation as it was and returns the model's error.
+// nothing, when there is nothing to summarize. When the model call that writes
+// the summary fails, it leaves the conversation as it was and returns the
+// model's error.
 func (a *Agent) CompactContext(ctx context.Context) error {
 	return a.compact(ctx, a.modelInfo.Name, a.effort)
 }
 
 func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) error {
-	keepFrom := recentTurnsStart(a.messages)
+	keepFrom := lastTurnStart(a.messages)
 	if keepFrom <= 1 {
 		return nil
 	}
@@ -464,7 +452,7 @@ func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) er
 		llm.UserMessage{Content: renderConversation(a.messages[1:keepFrom])},
 	}
 
-	reply, err := a.model.Chat(ctx, llm.ChatRequest{Model: model, Effort: effort, Messages: request})
+	reply, err := a.llm.Chat(ctx, llm.ChatRequest{Model: model, Effort: effort, Messages: request})
 	if err != nil {
 		a.feedback.ContextCompactionFailed(err)
 		return err

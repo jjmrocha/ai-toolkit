@@ -59,7 +59,7 @@ func TestOpenRouterAsk(t *testing.T) {
 			},
 		}
 		// when
-		_, err := o.ask(t.Context(), request)
+		_, err := o.ask(t.Context(), "typesafe/jev-1.13", request)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodPost, gotMethod)
@@ -85,7 +85,7 @@ func TestOpenRouterAsk(t *testing.T) {
 			Stats:   Stats{PromptTokens: 296},
 		}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "typesafe/jev-1.13", request)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
@@ -99,7 +99,7 @@ func TestOpenRouterAsk(t *testing.T) {
 		})
 		request := Request{Questions: map[string]Question{"q": YesNo{}}}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "typesafe/jev-1.13", request)
 		// then
 		assert.Nil(t, result)
 		require.Error(t, err)
@@ -113,7 +113,7 @@ func TestOpenRouterAsk(t *testing.T) {
 		})
 		request := Request{Questions: map[string]Question{"is_urgent": YesNo{Instructions: "Urgent?"}}}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "typesafe/jev-1.13", request)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrMissingAnswer)

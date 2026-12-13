@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWithTimeout(t *testing.T) {
+func TestWithDefaultTimeout(t *testing.T) {
 	t.Run("bounds a context that carries no deadline", func(t *testing.T) {
 		// given
 		ctx := t.Context()
 		// when
-		result, cancel := WithTimeout(ctx, time.Minute)
+		result, cancel := WithDefaultTimeout(ctx, time.Minute)
 		defer cancel()
 		// then
 		deadline, ok := result.Deadline()
@@ -28,7 +28,7 @@ func TestWithTimeout(t *testing.T) {
 		defer stop()
 		expected, _ := ctx.Deadline()
 		// when
-		result, cancel := WithTimeout(ctx, time.Minute)
+		result, cancel := WithDefaultTimeout(ctx, time.Minute)
 		defer cancel()
 		// then
 		deadline, ok := result.Deadline()
@@ -42,7 +42,7 @@ func TestWithTimeout(t *testing.T) {
 		defer stop()
 		expected, _ := ctx.Deadline()
 		// when
-		result, cancel := WithTimeout(ctx, time.Minute)
+		result, cancel := WithDefaultTimeout(ctx, time.Minute)
 		defer cancel()
 		// then
 		deadline, ok := result.Deadline()
@@ -52,7 +52,7 @@ func TestWithTimeout(t *testing.T) {
 
 	t.Run("cancels a context it bounded", func(t *testing.T) {
 		// given
-		result, cancel := WithTimeout(t.Context(), time.Minute)
+		result, cancel := WithDefaultTimeout(t.Context(), time.Minute)
 		// when
 		cancel()
 		// then
@@ -63,7 +63,7 @@ func TestWithTimeout(t *testing.T) {
 		// given
 		ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 		defer stop()
-		result, cancel := WithTimeout(ctx, time.Second)
+		result, cancel := WithDefaultTimeout(ctx, time.Second)
 		// when
 		cancel()
 		// then

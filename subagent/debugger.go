@@ -7,13 +7,13 @@ import "github.com/jjmrocha/ai-toolkit/llm"
 // [Manager.SetDebugger].
 //
 // agentName is the name the run was started with. messages is a copy of the
-// child's conversation, as [agent.Agent.Messages] returns it: the system
+// sub-agent's conversation, as [agent.Agent.Messages] returns it: the system
 // message, the task, then every reply, tool call and tool result. It ends with
-// the final answer when the run succeeds, and wherever the child stopped when
-// it fails. The Debugger may keep it. err is nil on success, or the error
+// the final answer when the run succeeds, and wherever the sub-agent stopped
+// when it fails. The Debugger may keep it. err is nil on success, or the error
 // [Manager.Run] returns, such as [agent.ErrMaxIterations].
 //
-// A run that [Manager.Run] rejects before it starts the child, for an empty
+// A run that [Manager.Run] rejects before it starts the sub-agent, for an empty
 // prompt, an unknown name or a busy agent, has no conversation and does not
 // call it.
 //

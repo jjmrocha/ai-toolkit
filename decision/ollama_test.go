@@ -16,7 +16,7 @@ func TestNewOllama(t *testing.T) {
 		// when
 		result := newOllama(Config{Model: "nimble"})
 		// then
-		assert.Equal(t, "nimble", result.currentModel())
+		assert.NotNil(t, result)
 	})
 
 	t.Run("applies the default base URL when none is provided", func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestOllamaAsk(t *testing.T) {
 			},
 		}
 		// when
-		_, err := o.ask(t.Context(), request)
+		_, err := o.ask(t.Context(), "nimble", request)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodPost, gotMethod)
@@ -78,7 +78,7 @@ func TestOllamaAsk(t *testing.T) {
 		o := newOllama(Config{Model: "nimble", BaseURL: server.URL, APIKey: "sk-test"})
 		request := Request{Questions: map[string]Question{"refund": YesNo{Instructions: "Refund?"}}}
 		// when
-		_, err := o.ask(t.Context(), request)
+		_, err := o.ask(t.Context(), "nimble", request)
 		// then
 		require.NoError(t, err)
 		assert.Empty(t, gotAuth)
@@ -98,7 +98,7 @@ func TestOllamaAsk(t *testing.T) {
 			Stats:   Stats{PromptTokens: 841},
 		}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "nimble", request)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
@@ -167,7 +167,7 @@ func TestOllamaAsk(t *testing.T) {
 			Stats: Stats{PromptTokens: 841},
 		}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "nimble", request)
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
@@ -185,7 +185,7 @@ func TestOllamaAsk(t *testing.T) {
 		})
 		request := Request{Questions: map[string]Question{"refund": YesNo{Instructions: "Refund?"}}}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "nimble", request)
 		// then
 		assert.Nil(t, result)
 		require.Error(t, err)
@@ -200,7 +200,7 @@ func TestOllamaAsk(t *testing.T) {
 		})
 		request := Request{Questions: map[string]Question{"refund": YesNo{Instructions: "Refund?"}}}
 		// when
-		result, err := o.ask(t.Context(), request)
+		result, err := o.ask(t.Context(), "nimble", request)
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, ErrMissingAnswer)

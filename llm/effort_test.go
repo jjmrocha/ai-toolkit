@@ -4,25 +4,35 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestEffortValidate(t *testing.T) {
-	validCases := []Effort{"", EffortOff, EffortLow, EffortMedium, EffortMax}
-
-	for _, effort := range validCases {
-		t.Run("accepts "+string(effort), func(t *testing.T) {
+func TestEffortNormalize(t *testing.T) {
+	for _, effort := range []Effort{EffortOff, EffortLow, EffortMedium, EffortMax} {
+		t.Run("keeps "+string(effort), func(t *testing.T) {
 			// when
-			err := effort.Validate()
+			result, err := effort.Normalize()
 			// then
-			assert.NoError(t, err)
+			require.NoError(t, err)
+			assert.Equal(t, effort, result)
 		})
 	}
+
+	t.Run("turns an empty effort into off", func(t *testing.T) {
+		// given
+		effort := Effort("")
+		// when
+		result, err := effort.Normalize()
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, EffortOff, result)
+	})
 
 	t.Run("rejects an unknown level", func(t *testing.T) {
 		// given
 		effort := Effort("ultra")
 		// when
-		err := effort.Validate()
+		_, err := effort.Normalize()
 		// then
 		assert.ErrorIs(t, err, ErrInvalidEffort)
 	})

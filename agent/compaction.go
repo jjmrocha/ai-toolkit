@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	keptRecentTurns                   = 1
 	defaultCompactionThresholdPercent = 85
 	summaryPrefix                     = "Summary of the conversation so far:\n"
 	summarySystemPrompt               = "You compress a conversation into a concise summary. " +
@@ -17,24 +16,14 @@ const (
 		"Reply with the summary only."
 )
 
-func recentTurnsStart(messages []llm.Message) int {
-	start := len(messages) - 1
-	var turns int
-
+func lastTurnStart(messages []llm.Message) int {
 	for i, msg := range slices.Backward(messages) {
-		if _, ok := msg.(llm.UserMessage); !ok {
-			continue
-		}
-
-		start = i
-		turns++
-
-		if turns == keptRecentTurns {
-			break
+		if _, ok := msg.(llm.UserMessage); ok {
+			return i
 		}
 	}
 
-	return start
+	return len(messages) - 1
 }
 
 func renderConversation(messages []llm.Message) string {

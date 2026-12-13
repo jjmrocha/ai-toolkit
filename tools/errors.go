@@ -8,12 +8,17 @@ var (
 	// tool matches the requested call name.
 	ErrToolNotFound = errors.New("tool not found")
 
-	// ErrInvalidToolName is returned by [ToolBox.Add] when the tool name is
-	// empty or has characters the providers reject.
+	// ErrInvalidToolName is returned by [ToolBox.Add] and [ToolBox.AddNew] when
+	// the tool name is empty or has characters the providers reject.
 	ErrInvalidToolName = errors.New("invalid tool name")
 
-	// ErrNilHandler is returned by [ToolBox.Add] when the handler is nil.
+	// ErrNilHandler is returned by [ToolBox.Add] and [ToolBox.AddNew] when the
+	// handler is nil.
 	ErrNilHandler = errors.New("tool handler is nil")
+
+	// ErrToolNameTaken is returned by [ToolBox.AddNew] when a tool of the same
+	// name is already registered.
+	ErrToolNameTaken = errors.New("tool name already taken")
 
 	// ErrFieldNotFound is returned by the [Arguments] accessors when the field is
 	// missing.

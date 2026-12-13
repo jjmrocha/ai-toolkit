@@ -11,16 +11,11 @@ import (
 )
 
 type fakeProvider struct {
-	askFunc          func(context.Context, Request) (*Response, error)
-	currentModelFunc func() string
+	askFunc func(context.Context, string, Request) (*Response, error)
 }
 
-func (f fakeProvider) ask(ctx context.Context, req Request) (*Response, error) {
-	return f.askFunc(ctx, req)
-}
-
-func (f fakeProvider) currentModel() string {
-	return f.currentModelFunc()
+func (f fakeProvider) ask(ctx context.Context, model string, req Request) (*Response, error) {
+	return f.askFunc(ctx, model, req)
 }
 
 type embeddedYesNo struct {
@@ -90,10 +85,13 @@ func TestDecisionAsk(t *testing.T) {
 	t.Run("delegates to the provider and returns its result", func(t *testing.T) {
 		// given
 		expected := &Response{}
-		var gotRequest Request
-		c := &Decision{provider: fakeProvider{
-			askFunc: func(_ context.Context, req Request) (*Response, error) {
-				gotRequest = req
+		var (
+			gotModel   string
+			gotRequest Request
+		)
+		c := &Decision{model: "typesafe/jev-1.13", provider: fakeProvider{
+			askFunc: func(_ context.Context, model string, req Request) (*Response, error) {
+				gotModel, gotRequest = model, req
 				return expected, nil
 			},
 		}}
@@ -106,13 +104,14 @@ func TestDecisionAsk(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Same(t, expected, result)
+		assert.Equal(t, "typesafe/jev-1.13", gotModel)
 		assert.Equal(t, request, gotRequest)
 	})
 
 	t.Run("times the provider call", func(t *testing.T) {
 		// given
 		c := &Decision{provider: fakeProvider{
-			askFunc: func(context.Context, Request) (*Response, error) {
+			askFunc: func(context.Context, string, Request) (*Response, error) {
 				time.Sleep(time.Millisecond)
 				return &Response{Stats: Stats{PromptTokens: 296}}, nil
 			},
@@ -129,7 +128,7 @@ func TestDecisionAsk(t *testing.T) {
 	t.Run("rejects a request without questions", func(t *testing.T) {
 		// given
 		c := &Decision{provider: fakeProvider{
-			askFunc: func(context.Context, Request) (*Response, error) {
+			askFunc: func(context.Context, string, Request) (*Response, error) {
 				return nil, errors.New("provider must not be called")
 			},
 		}}
@@ -161,7 +160,7 @@ func TestDecisionAsk(t *testing.T) {
 			t.Run(testCase.name, func(t *testing.T) {
 				// given
 				c := &Decision{provider: fakeProvider{
-					askFunc: func(context.Context, Request) (*Response, error) {
+					askFunc: func(context.Context, string, Request) (*Response, error) {
 						return nil, errors.New("provider must not be called")
 					},
 				}}
@@ -179,7 +178,7 @@ func TestDecisionAsk(t *testing.T) {
 		// given
 		expectedErr := errors.New("boom")
 		c := &Decision{provider: fakeProvider{
-			askFunc: func(context.Context, Request) (*Response, error) {
+			askFunc: func(context.Context, string, Request) (*Response, error) {
 				return nil, expectedErr
 			},
 		}}
@@ -193,11 +192,9 @@ func TestDecisionAsk(t *testing.T) {
 }
 
 func TestDecisionCurrentModel(t *testing.T) {
-	t.Run("delegates to the provider", func(t *testing.T) {
+	t.Run("returns the model the client uses", func(t *testing.T) {
 		// given
-		c := &Decision{provider: fakeProvider{
-			currentModelFunc: func() string { return "typesafe/jev-1.13" },
-		}}
+		c := &Decision{model: "typesafe/jev-1.13"}
 		// when
 		result := c.CurrentModel()
 		// then

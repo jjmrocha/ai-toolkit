@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestNewClient(t *testing.T) {
 		result, err := NewClient(ctx, cfg, toolBox)
 		// then
 		assert.Nil(t, result)
-		assert.ErrorIs(t, err, ErrToolNameTaken)
+		assert.ErrorIs(t, err, tools.ErrToolNameTaken)
 		expected := []string{"search"}
 		assert.Equal(t, expected, registeredToolNames(toolBox))
 	})
@@ -180,6 +181,59 @@ func TestNewClient(t *testing.T) {
 		assert.Eventually(t, func() bool {
 			return slices.Equal(expected, registeredToolNames(toolBox))
 		}, time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("registers a tool the server adds during startup", func(t *testing.T) {
+		// given
+		server := startTestMCPServer(t, []string{"search"}, nil)
+		ctx := t.Context()
+		toolBox := tools.NewToolBox()
+		var added atomic.Bool
+		server.server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+			return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+				result, err := next(ctx, method, req)
+
+				if method == "tools/list" && added.CompareAndSwap(false, true) {
+					server.server.AddTool(testTool("fetch"), testToolHandler)
+					time.Sleep(50 * time.Millisecond)
+				}
+
+				return result, err
+			}
+		})
+		cfg := ClientConfig{Name: "playwright", Command: "npx", transport: testTransport(t, server)}
+		// when
+		client, err := NewClient(ctx, cfg, toolBox)
+		// then
+		require.NoError(t, err)
+		t.Cleanup(client.Close)
+		expected := []string{"playwright__fetch", "playwright__search"}
+		assert.Eventually(t, func() bool {
+			return slices.Equal(expected, registeredToolNames(toolBox))
+		}, time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("leaves out only the clashing tool when the server's list changes", func(t *testing.T) {
+		// given
+		server := startTestMCPServer(t, []string{"search", "fetch"}, nil)
+		ctx := t.Context()
+		toolBox := tools.NewToolBox()
+		hostTool := llm.Tool{Name: "read", Description: "the host's own tool"}
+		require.NoError(t, toolBox.Add(hostTool, testHandler))
+		cfg := ClientConfig{Name: "playwright", Command: "npx", NoToolPrefix: true, transport: testTransport(t, server)}
+		client, err := NewClient(ctx, cfg, toolBox)
+		require.NoError(t, err)
+		t.Cleanup(client.Close)
+		// when
+		server.server.AddTool(testTool("read"), testToolHandler)
+		server.server.AddTool(testTool("write"), testToolHandler)
+		// then
+		expected := []string{"fetch", "read", "search", "write"}
+		assert.Eventually(t, func() bool {
+			return slices.Equal(expected, registeredToolNames(toolBox))
+		}, time.Second, 10*time.Millisecond)
+		result, _ := toolBox.Tool("read")
+		assert.Equal(t, hostTool, result)
 	})
 
 	t.Run("replaces characters the providers reject", func(t *testing.T) {

@@ -146,7 +146,7 @@ func (c *Collection) executeSkillFile(ctx context.Context, args map[string]any) 
 		return "", err
 	}
 
-	runCtx, cancel := ictx.WithTimeout(ctx, c.executeTimeout)
+	runCtx, cancel := ictx.WithDefaultTimeout(ctx, c.executeTimeout)
 	defer cancel()
 
 	result, err := command.Run(runCtx, command.RunConfig{

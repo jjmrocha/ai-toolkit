@@ -24,7 +24,7 @@ func newProvider(cfg Config) (llmProvider, error) {
 	case ProviderOpenRouter:
 		return newOpenRouter(cfg)
 	case ProviderOllama:
-		return newOllama(cfg)
+		return newOllama(cfg), nil
 	case ProviderAnthropic:
 		return newAnthropic(cfg)
 	default:

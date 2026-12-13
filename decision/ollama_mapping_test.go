@@ -96,7 +96,7 @@ func TestFromOllamaToResponse(t *testing.T) {
 	t.Run("maps a yes/no answer and the usage", func(t *testing.T) {
 		// given
 		apiResp := ollamaDecisionResponse{
-			Answers: map[string]ollamaAnswer{"refund": {Type: "noul", Noul: 0.997}},
+			Answers: map[string]ollamaAnswer{"refund": {Noul: 0.997}},
 			Usage:   ollamaUsage{InputTokens: 841},
 		}
 		expected := &Response{
@@ -115,13 +115,11 @@ func TestFromOllamaToResponse(t *testing.T) {
 		apiResp := ollamaDecisionResponse{
 			Answers: map[string]ollamaAnswer{
 				"team": {
-					Type:          "choice",
 					Choice:        "billing",
 					Probabilities: map[string]float64{"billing": 0.984, "technical": 0.011, "other": 0.005},
 					Confidence:    0.918,
 				},
 				"urgency": {
-					Type:          "score",
 					Score:         0.693,
 					Probabilities: map[string]float64{"0": 0.482, "1": 0.342, "2": 0.175},
 					Confidence:    0.068,
@@ -151,7 +149,7 @@ func TestFromOllamaToResponse(t *testing.T) {
 		// given
 		apiResp := ollamaDecisionResponse{
 			Answers: map[string]ollamaAnswer{
-				"urgency": {Type: "score", Score: 1.2, Probabilities: map[string]float64{"0": 0.4, "2": 0.6}},
+				"urgency": {Score: 1.2, Probabilities: map[string]float64{"0": 0.4, "2": 0.6}},
 			},
 		}
 		onlyScore := map[string]Question{"urgency": choiceAndScore["urgency"]}
@@ -179,7 +177,7 @@ func TestFromOllamaToResponse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given
 			apiResp := ollamaDecisionResponse{
-				Answers: map[string]ollamaAnswer{"urgency": {Type: "score", Probabilities: tc.probabilities}},
+				Answers: map[string]ollamaAnswer{"urgency": {Probabilities: tc.probabilities}},
 			}
 			onlyScore := map[string]Question{"urgency": choiceAndScore["urgency"]}
 			// when

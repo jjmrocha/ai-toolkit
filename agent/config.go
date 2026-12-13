@@ -8,12 +8,14 @@ import (
 	"github.com/jjmrocha/ai-toolkit/tools"
 )
 
-// SessionConfig is what a session gives the model: the system prompt and the
-// tools it may call. Pass it to [Agent.StartSession].
+// SessionConfig is what a session starts with: the system prompt, the tools and
+// skills the model may use, and the conversation to resume, if any. Pass it to
+// [Agent.StartSession].
 type SessionConfig struct {
 	// Prompt becomes the system message, and survives [Agent.ResetSession].
 	Prompt string
-	// ToolBox holds the tools the model may call. Nil means no tools.
+	// ToolBox holds the tools the model may call. Nil means no tools, except
+	// those that load the skills in Skills.
 	ToolBox *tools.ToolBox
 	// Skills are the skills the model may load. Their tools are registered in
 	// ToolBox until the session ends, and their catalog is appended to Prompt. Nil
@@ -63,12 +65,13 @@ type Config struct {
 	// Effort is the reasoning effort the agent starts with. Empty means
 	// [llm.EffortOff]. [Agent.ChangeEffort] replaces it.
 	Effort llm.Effort
-	// MaxIterations caps the model/tool rounds in one [Agent.Process] call, after
-	// which it returns [ErrMaxIterations]. Zero means no limit.
+	// MaxIterations caps the model calls in one [Agent.Process] call. When the
+	// last allowed reply still asks for tools, Process runs them and returns
+	// [ErrMaxIterations]. Zero means no limit.
 	MaxIterations int
 	// CompactionThresholdPercent is the share of the context window, in percent,
-	// at which [Agent.Process] summarizes the older turns. Zero means 85. Outside
-	// 0 to 100, [New] returns [ErrInvalidThreshold].
+	// above which [Agent.Process] summarizes the older turns. Zero means 85.
+	// Outside 0 to 100, [New] returns [ErrInvalidThreshold].
 	CompactionThresholdPercent int
 	// Interceptor sets the text, the model and the effort for each user message.
 	// Nil means the model sees the user's text as given, and the agent's current

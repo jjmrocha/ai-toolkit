@@ -18,7 +18,6 @@ type ollamaDecisionResponse struct {
 }
 
 type ollamaAnswer struct {
-	Type          string             `json:"type"`
 	Noul          float64            `json:"noul"`
 	Choice        string             `json:"choice"`
 	Score         float64            `json:"score"`

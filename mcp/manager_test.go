@@ -220,6 +220,7 @@ func TestManagerStart(t *testing.T) {
 		err := m.Start(ctx, "playwright")
 		// then
 		assert.ErrorIs(t, err, ErrMCPNotRegistered)
+		assert.ErrorContains(t, err, "playwright")
 	})
 }
 
@@ -231,6 +232,7 @@ func TestManagerStop(t *testing.T) {
 		err := m.Stop("playwright")
 		// then
 		assert.ErrorIs(t, err, ErrMCPNotRegistered)
+		assert.ErrorContains(t, err, "playwright")
 	})
 
 	t.Run("accepts a registered MCP that is not running", func(t *testing.T) {

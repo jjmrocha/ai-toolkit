@@ -8,9 +8,10 @@ type Effort string
 
 const (
 	// EffortOff asks for as little reasoning as the provider allows. OpenRouter and
-	// Ollama turn reasoning off. An OpenRouter model with
-	// [Capabilities.ReasoningRequired] rejects it. Anthropic has no off switch that
-	// is safe with tool calls, so it gets its lowest level, as with [EffortLow].
+	// Ollama turn reasoning off. For a model with [Capabilities.ReasoningRequired],
+	// OpenRouter rejects it and Ollama uses the model's lowest level. Anthropic has
+	// no off switch that is safe with tool calls, so it gets its lowest level, as
+	// with [EffortLow].
 	EffortOff Effort = "off"
 	// EffortLow requests a small amount of reasoning.
 	EffortLow Effort = "low"
@@ -20,14 +21,9 @@ const (
 	EffortMax Effort = "max"
 )
 
-// Validate returns [ErrInvalidEffort] when e is not a known level. An empty e
-// is valid, and means [EffortOff].
-func (e Effort) Validate() error {
-	_, err := e.validated()
-	return err
-}
-
-func (e Effort) validated() (Effort, error) {
+// Normalize returns e, or [EffortOff] when e is empty. It returns
+// [ErrInvalidEffort] when e is not a known level.
+func (e Effort) Normalize() (Effort, error) {
 	switch e {
 	case "":
 		return EffortOff, nil

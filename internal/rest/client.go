@@ -1,6 +1,8 @@
 package rest
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -15,8 +17,8 @@ const (
 	retryMaxWaitTime = 30 * time.Second
 )
 
-// NewClient returns a client for baseURL that retries 429 and 5xx responses
-// with backoff, honoring Retry-After.
+// NewClient returns a client for baseURL that retries 429 and 5xx responses up
+// to 5 times with backoff. It honors a Retry-After in seconds, up to 30 seconds.
 //
 // A request fails if its response headers take more than 5 minutes. Reading the
 // body has no deadline: bound a streamed body with [WithIdleTimeout], or the
@@ -33,16 +35,31 @@ func NewClient(baseURL string) *resty.Client {
 		SetRetryCount(retryCount).
 		SetRetryWaitTime(retryWaitTime).
 		SetRetryMaxWaitTime(retryMaxWaitTime).
-		AddRetryCondition(func(r *resty.Response, _ error) bool {
-			return r.StatusCode() == http.StatusTooManyRequests || r.StatusCode() >= http.StatusInternalServerError
-		}).
+		AddRetryCondition(shouldRetry).
 		SetRetryAfter(func(_ *resty.Client, r *resty.Response) (time.Duration, error) {
-			if r == nil {
-				return 0, nil
-			}
-
 			return retryAfterWait(r.Header().Get("Retry-After")), nil
 		})
+}
+
+func shouldRetry(r *resty.Response, _ error) bool {
+	if r == nil || (r.StatusCode() != http.StatusTooManyRequests && r.StatusCode() < http.StatusInternalServerError) {
+		return false
+	}
+
+	BufferBody(r)
+
+	return true
+}
+
+// BufferBody reads the rest of r's body into memory, closes it and returns what
+// it read. The body can still be read from r afterwards.
+func BufferBody(r *resty.Response) []byte {
+	body := WithIdleTimeout(r.RawBody(), IdleTimeout)
+	content, _ := io.ReadAll(body)
+	_ = body.Close()
+	r.RawResponse.Body = io.NopCloser(bytes.NewReader(content))
+
+	return content
 }
 
 func retryAfterWait(header string) time.Duration {

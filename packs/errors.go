@@ -23,7 +23,7 @@ var ErrManyMatches = errors.New("more than one match")
 var ErrInvalidPattern = errors.New("invalid pattern")
 
 // ErrNoAgents is returned by [SubAgentTools] when the [subagent.Manager] it is
-// given has no agent registered.
+// given has no sub-agent registered.
 var ErrNoAgents = errors.New("no agents registered")
 
 // ErrNoProject is returned by [CodingTools] when it is given an empty project.

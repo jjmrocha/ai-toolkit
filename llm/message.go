@@ -99,13 +99,14 @@ type Stats struct {
 	PromptTokens int
 	// OutputTokens is the number of tokens generated in the response.
 	OutputTokens int
-	// TotalTokens is the number of tokens billed for the request.
+	// TotalTokens is the number of tokens in the request and the response
+	// together.
 	TotalTokens int
 	// CacheWriteTokens is the number of prompt tokens written to the prompt cache.
-	// Zero for providers without prompt caching.
+	// Zero when the provider does not report it, as with [ProviderOllama].
 	CacheWriteTokens int
 	// CacheReadTokens is the number of prompt tokens read from the prompt cache.
-	// Zero for providers without prompt caching.
+	// Zero when the provider does not report it.
 	CacheReadTokens int
 }
 
@@ -116,8 +117,9 @@ func (AssistantMessage) Role() RoleName {
 
 func (AssistantMessage) isMessage() {}
 
-// ToolMessage returns the result of a [ToolCall] to the model. OpenRouter
-// matches it to the call by ID and Ollama by tool name, so it carries both.
+// ToolMessage returns the result of a [ToolCall] to the model. OpenRouter and
+// Anthropic match it to the call by ID and Ollama by tool name, so it carries
+// both.
 type ToolMessage struct {
 	// ToolCallID is the ID of the [ToolCall].
 	ToolCallID string

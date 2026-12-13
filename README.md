@@ -1,30 +1,53 @@
 # ai-toolkit
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/jjmrocha/ai-toolkit.svg)](https://pkg.go.dev/github.com/jjmrocha/ai-toolkit)
-![Go](https://img.shields.io/badge/go-1.27.1%2B-00ADD8?logo=go)
+![Go](https://img.shields.io/badge/go-1.27.5%2B-00ADD8?logo=go)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Go packages for LLM applications: one chat API, tools, MCP, skills, and an
-agent loop that uses them.
+Go packages for LLM applications: a chat client for OpenRouter, Ollama and
+Anthropic, typed tools, MCP servers, skills, and an agent loop that uses them
+all.
 
 I built this toolkit for my own projects, and it follows my own preferences.
-More mature libraries exist. If this one fits your needs, use it.
+More mature libraries exist, but if this one fits your needs, use it. It is
+still at v0, so a new release can change the API.
 
 ```bash
 go get github.com/jjmrocha/ai-toolkit
 ```
 
+It needs Go 1.27.5 or newer, on Linux or macOS. On Windows, only `llm`,
+`decision` and `tools` compile, because the other packages depend on Unix
+process signals.
+
 ## Quick start
 
-An agent that knows today's date, running on a local Ollama model:
+This program gives an agent the current date and asks it a question that needs
+it. The model runs on a local Ollama server, so pull it first with
+`ollama pull qwen3:8b`.
 
 ```go
-func run(ctx context.Context) error {
-	modelCfg := llm.Config{
-		Provider: llm.ProviderOllama,
-	}
+package main
 
-	model, err := llm.New(modelCfg)
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/jjmrocha/ai-toolkit/agent"
+	"github.com/jjmrocha/ai-toolkit/llm"
+	"github.com/jjmrocha/ai-toolkit/packs"
+	"github.com/jjmrocha/ai-toolkit/tools"
+)
+
+func main() {
+	if err := run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context) error {
+	model, err := llm.New(llm.Config{Provider: llm.ProviderOllama})
 	if err != nil {
 		return err
 	}
@@ -70,15 +93,15 @@ func run(ctx context.Context) error {
 | Package | What it does |
 | --- | --- |
 | [`llm`](#llm) | One chat API for OpenRouter, Ollama and Anthropic |
-| [`decision`](#decision) | Yes/no, choice and score questions, answered with probabilities instead of text |
+| [`decision`](#decision) | Yes/no, choice and score questions, answered with probabilities |
 | [`tools`](#tools) | A schema builder, typed argument access, and one place to approve every tool call |
-| [`mcp`](#mcp) | Starts a stdio MCP server and adds its tools to your other tools |
+| [`mcp`](#mcp) | Starts a stdio MCP server and adds its tools to your own |
 | [`skills`](#skills) | Instructions the model loads only when it needs them |
-| [`packs`](#packs) | Ready-made tools for the web, code, shell, files, dates and more, in one call each |
+| [`packs`](#packs) | Ready-made tools for the web, code, shell, files, dates and more |
 | [`agent`](#agent) | Runs tool calls, compacts the context and resumes saved sessions |
 | [`subagent`](#subagent) | Hands a task to a second agent and returns only its answer |
 
-The full API reference is on
+The sections below show the main use of each package. The full API is on
 [pkg.go.dev](https://pkg.go.dev/github.com/jjmrocha/ai-toolkit).
 
 ### `llm`
@@ -113,14 +136,27 @@ if err != nil {
 fmt.Println(reply.Content)
 ```
 
-- The client holds no model. Each `ChatRequest` names the model and the effort, so one client serves every model of a provider.
-- To use a different provider, change `Provider` in the config and `Model` in the request. Ollama needs no API key.
-- `Effort` sets how much the model reasons, from `EffortOff` to `EffortMax`. Each provider gets its equivalent setting. Not every model accepts every effort; `ModelInfo.Capabilities.Efforts` lists the ones it does.
-- `New` sends no request. `ModelInfo` asks the provider for the context window and capabilities of the models you name. The capabilities tell whether a model supports tool calling, reasoning and image input. For an Ollama model, set `num_ctx` on the model. Without it, Ollama may use a smaller window than the one `ModelInfo` reports.
-- The client keeps each model's details after the first lookup, so later lookups of that model send no request. Concurrent lookups of one model share a request. A failed lookup is not kept.
-- Each reply contains the model and effort of its request, the token usage, the prompt-cache reads and writes, and the provider's stop reason.
+Each request names its own model and effort, so one client serves every model of
+a provider. To use a different provider, change `Provider` in the config and
+`Model` in the request. Ollama needs no API key.
+
+`Effort` sets how much the model reasons, from `EffortOff` to `EffortMax`, and
+each provider gets its equivalent setting. Some models reject some efforts. To
+see which ones a model accepts, call `ModelInfo` and read `Capabilities.Efforts`.
+`ModelInfo` also returns the context window, and tells whether the model supports
+tool calls and images. The client keeps these details after the first lookup.
+
+`Chat` returns the reply when it is complete, so you cannot show the text while
+the model writes it. Messages contain only text, even for a model that accepts
+images.
+
+With Ollama, set `num_ctx` on the model. Without it, the server may use a smaller
+context window than the one `ModelInfo` reports.
 
 ### `decision`
+
+A decision model answers typed questions about a text, and gives a probability
+for each possible answer.
 
 ```go
 cfg := decision.Config{
@@ -156,13 +192,19 @@ answer := resp.Answers["team"].(decision.ChoiceAnswer)
 fmt.Println(answer.Selected, answer.Confidence)
 ```
 
-- There are three question types: `YesNo`, `Choice` and `Score`. Each one has its own answer type.
-- Each answer contains probabilities. You decide which threshold to apply.
-- One request can ask several questions about the same state. The model answers them in parallel.
-- You can use any OpenRouter decision model as `Model`. To list these models, send `GET https://openrouter.ai/api/v1/models?output_modalities=decisions`. The default model list does not include them.
-- To use a local Ollama server, set `Provider` to `decision.ProviderOllama` and `Model` to an Ollama decision model, such as `nimble`. Ollama needs no API key and must be version 0.35 or later.
+The question types are `YesNo`, `Choice` and `Score`, and each has its own answer
+type. The package applies no threshold: you decide how sure the model must be.
+One request can ask several questions about the same state, and the model answers
+them in parallel.
+
+On OpenRouter, the default model list leaves decision models out. To find them,
+send `GET https://openrouter.ai/api/v1/models?output_modalities=decisions`. For a
+local model, set `Provider` to `decision.ProviderOllama` and use a model such as
+`nimble`. This needs Ollama 0.35 or later.
 
 ### `tools`
+
+A tool is a definition that the model sees and a Go function that runs the call:
 
 ```go
 func weather(ctx context.Context, args map[string]any) (string, error) {
@@ -174,6 +216,9 @@ func weather(ctx context.Context, args map[string]any) (string, error) {
 	return weatherFor(ctx, city)
 }
 ```
+
+Register it in a `ToolBox`, offer the box's tools to the model, and run the calls
+that come back:
 
 ```go
 weatherTool := llm.Tool{
@@ -210,10 +255,12 @@ for _, call := range reply.ToolCalls {
 }
 ```
 
-- `ObjectBuilder` builds JSON Schemas of any depth.
-- `Arguments` reads a call's arguments with typed accessors. The accessors return errors and never panic.
-- `SetInterceptor` sets a function that runs before every tool call, MCP and pack tools included. Use it to ask for approval or to keep an audit trail.
-- `Tools` returns the tools sorted by name. The tool list is then the same on each request, so the provider can cache the prompt.
+The agent does this loop for you, so you need it only when you use `llm` without
+`agent`.
+
+- `ObjectBuilder` builds the JSON Schema, with nested objects and arrays to any depth.
+- `Arguments` returns an error when an argument is missing or has the wrong type. The agent sends that error to the model, which can then correct the call.
+- `SetInterceptor` sets a function that runs before every tool call, including the calls to MCP and pack tools. Use it to ask for approval or to keep an audit trail.
 
 ### `mcp`
 
@@ -221,7 +268,7 @@ for _, call := range reply.ToolCalls {
 cfg := mcp.ClientConfig{
 	Name:    "playwright",
 	Command: "npx",
-	Args:    []string{"@playwright/mcp@latest"},
+	Args:    []string{"-y", "@playwright/mcp@latest"},
 }
 
 client, err := mcp.NewClient(ctx, cfg, toolBox)
@@ -231,15 +278,18 @@ if err != nil {
 defer client.Close()
 ```
 
-- The client registers each server tool as `<Name>__<tool>`. Set `NoToolPrefix` to keep the server's own tool names. Then `NewClient` fails with `ErrToolNameTaken` if a name is already in the `ToolBox`. When the server's tool list changes, the client updates the registered tools.
-- `Close` stops the server process and removes its tools. If the server disconnects, the client also removes its tools.
-- The server gets a filtered set of environment variables. To give it other variables, name them in `InheritEnv`.
-- `IncludedTools` and `ExcludedTools` choose which of the server's tools to register.
-- `Manager` starts and stops several servers by name. All their tools go into one `ToolBox`.
+The client starts the server and registers each of its tools as `<Name>__<tool>`,
+here `playwright__<tool>`. When the server changes its tool list, the client
+updates the `ToolBox`. `Close` stops the server and removes its tools.
+
+- `NoToolPrefix` keeps the server's own tool names. `NewClient` then fails with `tools.ErrToolNameTaken` if one of them is already in the `ToolBox`.
+- `IncludedTools` and `ExcludedTools` choose which tools to register.
+- `InheritEnv` names the environment variables to pass to the server. By default it gets only basic ones, such as `PATH` and `HOME`, so your API keys stay out.
+- `Manager` starts and stops several servers by name, with all their tools in one `ToolBox`.
 
 ### `skills`
 
-A skill is a folder that contains a `SKILL.md` file:
+A skill is a folder with a `SKILL.md` file:
 
 ```markdown
 ---
@@ -249,6 +299,8 @@ description: Draft release notes and propose a version bump
 
 Read the merged PRs since the last tag, then ...
 ```
+
+Add the folder to a collection, and give the collection to an agent session:
 
 ```go
 collection := skills.NewCollection()
@@ -265,11 +317,16 @@ session := agent.SessionConfig{
 agt.StartSession(session)
 ```
 
-- At the start, the model gets only the name and description of each skill. A skill's body adds no tokens until the model loads it.
-- A skill can include files and scripts. The model can read the files and run the scripts.
-- `AddClaudeSkill` adds a skill by name from `~/.claude/skills`.
+The system prompt gets only the name and description of each skill. The model
+loads the instructions when a task matches, so a large collection uses few tokens
+until then. A skill folder can also contain files for the model to read and
+scripts for it to run.
+
+`AddClaudeSkill` adds a skill by name from `~/.claude/skills`.
 
 ### `packs`
+
+A pack registers a set of ready-made tools in one call:
 
 ```go
 pack, err := packs.WebTools(ctx, toolBox, packs.WebConfig{})
@@ -281,21 +338,29 @@ defer pack.Close()
 
 | Pack | Gives the model | Needs |
 | --- | --- | --- |
-| `WebTools` | Web search, page fetching and crawling, via [DonSeTch](https://github.com/dondai44423/donsetch) | `npx` on `PATH` |
-| `CodingTools` | Symbol-aware code navigation and editing in one project, via [Serena](https://github.com/oraios/serena). The model cannot switch to another project. Read-only mode registers only the reading and navigation tools | `uvx` on `PATH`; a project folder |
-| `ThinkingTools` | Step-by-step reasoning it can revise and branch, via [sequential-thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) | `npx` on `PATH`; Node.js 24 or newer |
-| `LibraryTools` | Current documentation for libraries and frameworks, via [context7](https://github.com/upstash/context7) | `npx` on `PATH`; Node.js 20.18.1 or newer; `CONTEXT7_API_KEY` optional |
-| `FinanceTools` | Market data from Yahoo Finance: quotes, price history, financial statements, analyst estimates, news, holders, funds, options and screeners, via [yfmcp](https://github.com/narumiruna/yfinance-mcp) | `uvx` on `PATH` |
+| `WebTools` | Web search, page fetching and crawling, via [DonSeTch](https://github.com/dondai44423/donsetch) | `npx` |
+| `CodingTools` | Code navigation and editing by symbol in one project, via [Serena](https://github.com/oraios/serena), with a read-only mode | `uvx`; a project folder |
+| `ThinkingTools` | Step-by-step reasoning it can revise and branch, via [sequential-thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) | `npx`; Node.js 24 or newer |
+| `LibraryTools` | Current documentation for libraries and frameworks, via [context7](https://github.com/upstash/context7) | `npx`; Node.js 20.18.1 or newer; `CONTEXT7_API_KEY` optional |
+| `FinanceTools` | Quotes, price history, financial statements, news and other market data from Yahoo Finance, via [yfmcp](https://github.com/narumiruna/yfinance-mcp) | `uvx` |
 | `ShellTools` | A `/bin/sh` command runner | Nothing |
-| `FileTools` | The files in one folder, and no files outside it. Read-only mode registers only reading, listing and searching. The host can choose the prefix of the tool names | Nothing |
+| `FileTools` | The files in one folder and nothing outside it, with a read-only mode | Nothing |
 | `DateTools` | The date, time of day and time zone | Nothing |
 | `DecisionTools` | Typed questions to a decision model | A `decision.Decision` |
 | `SubAgentTools` | A `subagent` tool that hands a task to another agent | A `subagent.Manager` |
 
-- The five MCP packs register their tools with the server's prefix, such as `donsetch__web_search`. To keep the server's own names, set `NoToolPrefix` in the pack's config, such as `WebConfig.NoToolPrefix`.
-- The other packs fail with `mcp.ErrToolNameTaken` when one of their tool names is already in the `ToolBox`. An MCP pack fails the same way only when `NoToolPrefix` is set.
-- Always call `Close` when you no longer need a pack. It removes the pack's tools and stops the server the pack started, if any.
-- `Instructions` returns the pack's usage instructions for the system prompt. It returns nil when the pack has none.
+The first five packs start an MCP server. `npx` or `uvx` must be on your `PATH`,
+and downloads a fixed version of the server on the first run. Always call `Close`
+on these packs, because the server runs until you do or your program exits.
+
+Their tools have the server's prefix, such as `donsetch__web_search`, unless you
+set `NoToolPrefix` in the pack's config. Without a prefix, a pack fails with
+`tools.ErrToolNameTaken` if one of its tool names is already in the `ToolBox`. The
+other five packs always check for this.
+
+Most packs also have usage instructions for the model. Read them with
+`Instructions` and add them to your system prompt. The agent does not do this for
+you.
 
 ### `agent`
 
@@ -326,18 +391,27 @@ if err != nil {
 fmt.Println(resp.Content)
 ```
 
-- The agent runs the model's tool calls and sends the results back to the model. It continues until the model gives a final answer.
-- When a tool fails, the agent sends the error text to the model, so the model can recover.
-- Before the context window is full, the agent summarizes the older turns.
-- To save a session, call `Messages`. To resume it, pass those messages in `SessionConfig.Messages`.
-- The agent holds the model and the effort. `agent.New` looks up the model's context window, so it fails when the provider does not offer the model.
-- To change them between turns, call `ChangeModel` or `ChangeEffort`. The agent uses the new values from the next turn, and `ChangeModel` keeps the current model when the lookup fails. `ModelInfo` and `Effort` return the current values.
-- To change the text, the model or the effort for each user message, set `Config.Interceptor`. It gets a copy of the conversation so far and the user's text, and returns an `Interception`. For example, it can add the skill to load, or pick a smaller model for an easy message. The model and the effort apply only to that message. An empty field means the user's text, the agent's model or the agent's effort.
-- `agent.New` takes any `agent.Model`. An `llm.LLM` is one; a fake model lets you test an agent without a provider.
-- `Response.Metadata` holds the final reply's token usage, stop reason, model and effort, and the round's tool calls and durations.
-- `Feedback` reports tool calls, token usage, context compaction and session events. To handle only some events, embed `NopFeedback` in your type. `NewStdoutFeedback` prints every event.
+`Process` calls the model, runs the tools it asks for, and repeats until the model
+gives a final answer. If a tool fails, the model gets the error text and can try
+something else. `MaxIterations` limits the number of model calls.
+
+When the last reply used more than 85% of the model's context window, the next
+`Process` call first replaces the older turns with a summary. The last turn stays
+as it is. To use another percentage, set `CompactionThresholdPercent`.
+
+To save a session, store what `Messages` returns. To resume it, pass those
+messages in `SessionConfig.Messages`.
+
+- `ChangeModel` and `ChangeEffort` take effect from the next turn.
+- `Config.Interceptor` can change the text, the model or the effort of one user message. For example, it can send an easy question to a smaller model.
+- `Feedback` reports tool calls, token usage, compaction and session events while the agent works. To print them, pass `NewStdoutFeedback` to `SetFeedback`.
+- `Response.Metadata` contains the token usage of the final reply, its stop reason, and the time spent in the model and in tools.
+- `agent.New` accepts any type that implements `agent.LLM`, so you can test an agent with a fake model.
 
 ### `subagent`
+
+A sub-agent does a task in its own conversation, and the main agent gets only the
+answer. Its context stays small, even when the task reads many files.
 
 ```go
 explorerAgent, err := agent.New(ctx, agent.Config{Model: "openai/gpt-4o", MaxIterations: 20}, model)
@@ -366,31 +440,38 @@ if err != nil {
 defer pack.Close()
 ```
 
-- Each sub-agent has its own prompt, tools and skills, and runs on the `agent.Agent` you give it. It inherits nothing from the agent that calls it.
-- Each run starts a new conversation and closes it after the final answer. The calling agent gets only the answer, so its context stays small.
-- The `subagent` tool's description lists the sub-agents, and the model picks one by name. Register every sub-agent before you call `SubAgentTools`.
-- Do not give a sub-agent the `ToolBox` that holds the `subagent` tool. Its runs could then start sub-agents with no limit.
-- To start a sub-agent from your own code, call `Run`.
-- Only one run of an `agent.Agent` can be in progress at a time. While it runs, `Run` returns `ErrAgentBusy` for every name registered with that agent.
-- `SetFeedback` installs a `Feedback` that reports the start, end, tool calls and token usage of each run. Each event includes the sub-agent's name.
-- `Run` replaces the `agent.Feedback` of the sub-agent's agent.
-- `SetDebugger` installs a `Debugger` that receives the full conversation and the error of each run, so you can save it and review how the sub-agent followed its instructions. A failed run gives the conversation up to where the child stopped.
+The main agent now has a `subagent` tool. Its description lists the registered
+sub-agents, so register all of them before you call `SubAgentTools`. From your own
+code, start one with `manager.Run`.
+
+Each sub-agent has its own prompt, tools and skills, and inherits nothing from the
+agent that calls it. Do not give it the `ToolBox` that holds the `subagent` tool,
+because it could then start more sub-agents with no limit.
+
+An `agent.Agent` runs one task at a time. If it is busy, `Run` returns
+`ErrAgentBusy`, so use a separate agent for each sub-agent that must run in
+parallel. If those sub-agents have skills, give each one its own `ToolBox` too.
+
+`SetFeedback` reports the progress of each run. `SetDebugger` gives you the whole
+conversation when a run ends, so you can see how the sub-agent followed its
+instructions.
 
 ## Security
 
-`ShellTools`, `CodingTools`, skill scripts and MCP server commands run with
-your program's authority over the whole filesystem. `ShellTools` also inherits
-your environment and any credentials in it. MCP servers and skill scripts get a
+`ShellTools`, `CodingTools`, skill scripts and MCP servers run with the authority
+of your program over the whole filesystem. `ShellTools` also gets your full
+environment, with any credentials in it. MCP servers and skill scripts get a
 filtered environment, but they can still read credential files on disk.
 
-Register these tools only for a model and a conversation that you trust with
-this access. Take MCP commands and skill folders only from your own
-configuration.
+Register these tools only for a model and a conversation that you trust with this
+access. Take MCP commands and skill folders only from your own configuration.
 
-Each sub-agent uses its own `ToolBox`. An interceptor on the main `ToolBox`
-does not see the sub-agent's tool calls. If a sub-agent needs a policy, set an
-interceptor on that sub-agent's `ToolBox`. The sub-agent `Feedback` does not
-report tool arguments, so use that interceptor to audit them.
+`WebTools`, `LibraryTools` and `FinanceTools` send the model's queries to outside
+services. `DecisionTools` sends its input to the decision provider.
+
+An interceptor covers only the `ToolBox` you set it on. If a sub-agent needs a
+policy, set an interceptor on its own `ToolBox`. Use that interceptor for auditing
+too, because the sub-agent `Feedback` does not report tool arguments.
 
 ## License
 

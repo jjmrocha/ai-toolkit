@@ -90,7 +90,7 @@ type levelProbability struct {
 // provider is called. Errors from [decision.Decision.Ask] are returned unchanged.
 //
 // The caller owns client, so [ToolPack.Close] only unregisters. If one of the
-// tool names is already in m, DecisionTools returns [mcp.ErrToolNameTaken] and
+// tool names is already in m, DecisionTools returns [tools.ErrToolNameTaken] and
 // registers nothing.
 func DecisionTools(m *tools.ToolBox, client *decision.Decision) (ToolPack, error) {
 	pack := &decisionPack{client: client}

@@ -26,8 +26,8 @@ func (c *childFeedback) TokensUsed(totalTokens, cacheReadTokens int) {
 }
 
 // Manager holds the sub-agents a program offers, by name. Add one with
-// [Manager.Register], list them with [Manager.Agents] and run a child of one
-// with [Manager.Run]. It is safe for concurrent use.
+// [Manager.Register], list them with [Manager.Agents] and give one a task with
+// [Manager.Run]. It is safe for concurrent use.
 type Manager struct {
 	mu       sync.RWMutex
 	agents   map[string]Config
@@ -91,8 +91,8 @@ func (m *Manager) Register(cfg Config) error {
 	return nil
 }
 
-// Agents returns the name and description of every registered agent, sorted by
-// name. It is empty when there are none.
+// Agents returns the name and description of every registered sub-agent, sorted
+// by name. It is empty when there are none.
 func (m *Manager) Agents() []Info {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -102,21 +102,22 @@ func (m *Manager) Agents() []Info {
 	})
 }
 
-// Run gives prompt to the agent registered under name and returns its final
+// Run gives prompt to the sub-agent registered under name and returns its final
 // answer, which may be empty. It starts a new session on Config.Agent with the
 // sub-agent's prompt, tools and skills, sends prompt as the first user message
-// under ctx, and closes the session before returning. So the agent sees nothing
-// but prompt, and no conversation outlives the call. Run reports the run's
-// events to the manager's [Feedback]; see [Manager.SetFeedback]. Run also gives
-// the conversation and the error, on success or failure, to the manager's
-// [Debugger], if one is set; see [Manager.SetDebugger].
+// under ctx, and closes the session before it returns. So the sub-agent sees
+// nothing but prompt, and no conversation outlives the call.
+//
+// Run reports the run's events to the manager's [Feedback]; see
+// [Manager.SetFeedback]. When a [Debugger] is set, Run also gives it the
+// conversation and the error, on success or failure; see [Manager.SetDebugger].
 //
 // Run returns [ErrNoPrompt] when prompt is empty, [ErrAgentNotFound] when no
-// agent is registered under name, and [ErrAgentBusy] when another run on the
+// sub-agent is registered under name, and [ErrAgentBusy] when another run on the
 // same [agent.Agent] is still in progress, even one started under a different
-// name. In each case it does not call the model. An
-// error from [agent.Agent.Process], such as [agent.ErrMaxIterations], is
-// returned unchanged.
+// name. In each case it does not call the model. An error from
+// [agent.Agent.Process], such as [agent.ErrMaxIterations], is returned
+// unchanged.
 func (m *Manager) Run(ctx context.Context, name string, prompt string) (string, error) {
 	if prompt == "" {
 		return "", ErrNoPrompt

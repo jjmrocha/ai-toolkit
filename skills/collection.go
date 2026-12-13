@@ -178,7 +178,7 @@ func (c *Collection) Skills() []string {
 }
 
 // Description returns the description of the skill called name, as its
-// SKILL.md front matter gives it. It reports false when the collection has no
+// SKILL.md frontmatter gives it. It reports false when the collection has no
 // skill of that name.
 func (c *Collection) Description(name string) (string, bool) {
 	c.mu.RLock()

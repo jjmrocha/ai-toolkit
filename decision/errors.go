@@ -22,7 +22,7 @@ var (
 	// [YesNo] describes one answer but not the other, a [Choice] has fewer than
 	// two options or a [Score] fewer than two levels.
 	ErrInvalidQuestion = errors.New("invalid question")
-	// ErrMissingAnswer is returned by [Decision.Ask] when the provider
-	// answers fewer questions than were asked.
+	// ErrMissingAnswer is returned by [Decision.Ask] when the provider leaves a
+	// question unanswered.
 	ErrMissingAnswer = errors.New("missing answer")
 )

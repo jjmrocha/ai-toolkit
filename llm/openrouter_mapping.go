@@ -8,6 +8,8 @@ import (
 	"github.com/jjmrocha/go-algo/fn"
 )
 
+const orTypeFunction = "function"
+
 var orCacheEphemeral = &orCacheControl{Type: "ephemeral"}
 
 func toORMessages(messages []Message) ([]orMessage, error) {
@@ -67,7 +69,7 @@ func toORToolCalls(calls []ToolCall) ([]orToolCall, error) {
 
 		toolCall := orToolCall{
 			ID:   call.ID,
-			Type: "function",
+			Type: orTypeFunction,
 			Function: orToolCallFunction{
 				Name:      call.Name,
 				Arguments: string(args),
@@ -95,7 +97,7 @@ func toORTools(tools []Tool) []orTool {
 
 	return fn.Map(tools, func(t Tool) orTool {
 		return orTool{
-			Type: "function",
+			Type: orTypeFunction,
 			Function: orToolFunction{
 				Name:        t.Name,
 				Description: t.Description,

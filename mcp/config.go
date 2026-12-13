@@ -16,9 +16,11 @@ type ClientConfig struct {
 	// NoToolPrefix registers this server's tools under the names the server
 	// publishes, without the "<Name>__" prefix. The names are still sanitized and
 	// shortened to fit [tools.MaxToolNameLength]. A name already in the ToolBox
-	// makes [NewClient] fail with [ErrToolNameTaken], so the server never
-	// replaces another tool. A tool added to the ToolBox later under the same
-	// name still replaces the server's tool.
+	// makes [NewClient] fail with [tools.ErrToolNameTaken], so the server never
+	// replaces another tool. When the server changes its tool list later, a tool
+	// whose name is taken is left out and the rest are registered. A tool added to
+	// the ToolBox later with [tools.ToolBox.Add] still replaces the server's tool
+	// of the same name.
 	NoToolPrefix bool
 	// Command is the server executable to launch.
 	Command string

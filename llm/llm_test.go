@@ -176,19 +176,16 @@ func TestLLMChat(t *testing.T) {
 }
 
 func TestLLMModelInfo(t *testing.T) {
-	t.Run("returns the info the provider reports, keyed by model id", func(t *testing.T) {
+	t.Run("returns the info the provider reports", func(t *testing.T) {
 		// given
-		expected := map[string]*ModelInfo{
-			"m1": {Name: "m1", ContextSize: 1000},
-			"m2": {Name: "m2", ContextSize: 2000, Capabilities: Capabilities{Tools: true}},
-		}
+		expected := ModelInfo{Name: "m1", ContextSize: 2000, Capabilities: Capabilities{Tools: true}}
 		llm := mustNewLLM(t, fakeProvider{
 			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
-				return expected[model], nil
+				return &ModelInfo{Name: model, ContextSize: 2000, Capabilities: Capabilities{Tools: true}}, nil
 			},
 		})
 		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"m1", "m2"})
+		result, err := llm.ModelInfo(t.Context(), "m1")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
@@ -196,26 +193,15 @@ func TestLLMModelInfo(t *testing.T) {
 
 	t.Run("reads the info from a real provider response", func(t *testing.T) {
 		// given
-		expected := map[string]*ModelInfo{"llama3.2": {Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}}
+		expected := ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}
 		url := newModelInfoServer(t, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
 		llm, err := New(Config{Provider: ProviderOllama, BaseURL: url})
 		require.NoError(t, err)
 		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"llama3.2"})
+		result, err := llm.ModelInfo(t.Context(), "llama3.2")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
-	})
-
-	t.Run("returns an empty map for no models", func(t *testing.T) {
-		// given
-		llm := mustNewLLM(t, fakeProvider{})
-		// when
-		result, err := llm.ModelInfo(t.Context(), nil)
-		// then
-		require.NoError(t, err)
-		assert.Empty(t, result)
-		assert.NotNil(t, result)
 	})
 
 	t.Run("returns ErrMissingModel for an empty id", func(t *testing.T) {
@@ -226,21 +212,21 @@ func TestLLMModelInfo(t *testing.T) {
 			},
 		})
 		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"m1", ""})
+		result, err := llm.ModelInfo(t.Context(), "")
 		// then
-		assert.Nil(t, result)
+		assert.Empty(t, result)
 		assert.ErrorIs(t, err, ErrMissingModel)
 	})
 
-	t.Run("returns the provider error and no map when a lookup fails", func(t *testing.T) {
+	t.Run("returns the provider error when a lookup fails", func(t *testing.T) {
 		// given
 		url := newModelInfoServer(t, `{"data":[{"id":"openai/gpt-4o","context_length":128000}]}`)
 		llm, err := New(Config{Provider: ProviderOpenRouter, APIKey: "sk-test", BaseURL: url})
 		require.NoError(t, err)
 		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"openai/gpt-4o", "unknown/model"})
+		result, err := llm.ModelInfo(t.Context(), "unknown/model")
 		// then
-		assert.Nil(t, result)
+		assert.Empty(t, result)
 		assert.ErrorIs(t, err, ErrModelNotFound)
 		assert.ErrorContains(t, err, "unknown/model")
 	})
@@ -254,11 +240,11 @@ func TestLLMModelInfo(t *testing.T) {
 				return &ModelInfo{Name: model, ContextSize: 1000}, nil
 			},
 		})
-		_, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		_, err := llm.ModelInfo(t.Context(), "m1")
 		require.NoError(t, err)
-		expected := map[string]*ModelInfo{"m1": {Name: "m1", ContextSize: 1000}}
+		expected := ModelInfo{Name: "m1", ContextSize: 1000}
 		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		result, err := llm.ModelInfo(t.Context(), "m1")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
@@ -276,33 +262,15 @@ func TestLLMModelInfo(t *testing.T) {
 				return &ModelInfo{Name: model}, nil
 			},
 		})
-		_, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		_, err := llm.ModelInfo(t.Context(), "m1")
 		require.ErrorIs(t, err, ErrModelNotFound)
-		expected := map[string]*ModelInfo{"m1": {Name: "m1"}}
+		expected := ModelInfo{Name: "m1"}
 		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"m1"})
+		result, err := llm.ModelInfo(t.Context(), "m1")
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
 		assert.Equal(t, int32(2), calls.Load())
-	})
-
-	t.Run("returns copies the caller cannot use to change later results", func(t *testing.T) {
-		// given
-		llm := mustNewLLM(t, fakeProvider{
-			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
-				return &ModelInfo{Name: model, ContextSize: 1000}, nil
-			},
-		})
-		first, err := llm.ModelInfo(t.Context(), []string{"m1"})
-		require.NoError(t, err)
-		first["m1"].ContextSize = 1
-		expected := map[string]*ModelInfo{"m1": {Name: "m1", ContextSize: 1000}}
-		// when
-		result, err := llm.ModelInfo(t.Context(), []string{"m1"})
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, expected, result)
 	})
 
 	t.Run("shares one request between concurrent lookups of the same model", func(t *testing.T) {
@@ -320,7 +288,7 @@ func TestLLMModelInfo(t *testing.T) {
 			var wg sync.WaitGroup
 			for range 2 {
 				wg.Go(func() {
-					_, err := llm.ModelInfo(t.Context(), []string{"m1"})
+					_, err := llm.ModelInfo(t.Context(), "m1")
 					assert.NoError(t, err)
 				})
 			}
@@ -344,9 +312,9 @@ func TestLLMModelInfo(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		// when
-		result, err := llm.ModelInfo(ctx, []string{"m1"})
+		result, err := llm.ModelInfo(ctx, "m1")
 		// then
-		assert.Nil(t, result)
+		assert.Empty(t, result)
 		assert.ErrorIs(t, err, context.Canceled)
 	})
 }

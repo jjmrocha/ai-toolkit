@@ -4,13 +4,13 @@ import "errors"
 
 // Errors returned by the agent package.
 var (
-	// ErrNoSession is returned when a method needs a session and none has been
-	// started, or it was closed.
+	// ErrNoSession is returned by [Agent.Process] and [Agent.ResetSession] when no
+	// session has been started, or it was closed.
 	ErrNoSession = errors.New("no session started")
-	// ErrNoLLM is returned by [New] when the model is nil.
+	// ErrNoLLM is returned by [New] when the client is nil.
 	ErrNoLLM = errors.New("no LLM provided")
-	// ErrMaxIterations is returned by [Agent.Process] when it reaches
-	// Config.MaxIterations before the model's final reply.
+	// ErrMaxIterations is returned by [Agent.Process] when the model still asks
+	// for tools after Config.MaxIterations model calls.
 	ErrMaxIterations = errors.New("maximum tool iterations reached")
 	// ErrInvalidThreshold is returned by [New] when
 	// Config.CompactionThresholdPercent is outside 0 to 100.
