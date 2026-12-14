@@ -48,8 +48,9 @@ type Capabilities struct {
 	// Reasoning is true when the model can think before it answers.
 	Reasoning bool
 	// ReasoningRequired is true when [EffortOff] cannot stop the model from
-	// reasoning. [ProviderOpenRouter] then rejects EffortOff, and the other
-	// providers use their lowest level. It is always true for [ProviderAnthropic].
+	// reasoning. [ProviderOpenRouter] then rejects EffortOff, [ProviderLlamaCpp]
+	// uses the model's default level, and the other providers use their lowest
+	// level. It is always true for [ProviderAnthropic].
 	ReasoningRequired bool
 	// Images is true when the model accepts images as input.
 	Images bool

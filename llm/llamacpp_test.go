@@ -335,12 +335,23 @@ func TestLlamaCppModelInfo(t *testing.T) {
 		assert.Equal(t, "Bearer sk-test", gotAuth)
 	})
 
-	t.Run("returns the model's name and the context size the server uses", func(t *testing.T) {
+	t.Run("returns the model's name, the context size the server uses and the capabilities", func(t *testing.T) {
 		// given
 		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(t, w, `{"default_generation_settings":{"n_ctx":65536},"total_slots":4}`)
+			writeJSON(t, w, `{
+				"default_generation_settings": {"n_ctx": 65536},
+				"total_slots": 4,
+				"modalities": {"vision": true, "video": true, "audio": true},
+				"chat_template": "{{- 'Reasoning: ' + reasoning_effort -}}",
+				"chat_template_caps": {"supports_tools": true, "reasoning_effort_levels": ["low", "medium", "high"], "reasoning_effort_rejected": []}
+			}`)
 		})
-		expected := &ModelInfo{Provider: ProviderLlamaCpp, Name: "lfm3-omni-2b", ContextSize: 65536}
+		expected := &ModelInfo{
+			Provider:     ProviderLlamaCpp,
+			Name:         "lfm3-omni-2b",
+			ContextSize:  65536,
+			Capabilities: Capabilities{Tools: true, Reasoning: true, ReasoningRequired: true, Images: true},
+		}
 		// when
 		result, err := l.modelInfo(t.Context(), "lfm3-omni-2b")
 		// then

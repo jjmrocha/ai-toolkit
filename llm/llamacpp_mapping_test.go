@@ -114,3 +114,65 @@ func TestToLlamaCppReasoningEffort(t *testing.T) {
 		})
 	}
 }
+
+func TestFromLlamaCppToModelInfo(t *testing.T) {
+	cases := []struct {
+		name     string
+		resp     llamaCppPropsResponse
+		expected Capabilities
+	}{
+		{
+			name: "reports reasoning that can be turned off for a template with a switch and no levels",
+			resp: llamaCppPropsResponse{
+				ChatTemplate:     "{%- set enable_thinking = enable_thinking | default(false) -%}",
+				ChatTemplateCaps: llamaCppChatTemplateCaps{SupportsTools: true},
+				Modalities:       llamaCppModalities{Vision: true},
+			},
+			expected: Capabilities{Tools: true, Reasoning: true, Images: true},
+		},
+		{
+			name: "reports reasoning that can be turned off for a template with a none level",
+			resp: llamaCppPropsResponse{
+				ChatTemplate: "{{- 'Thinking effort level: ' ~ effort_map[reasoning_effort] -}}",
+				ChatTemplateCaps: llamaCppChatTemplateCaps{
+					SupportsTools:         true,
+					ReasoningEffortLevels: []string{"none", "minimal", "low", "medium", "high", "max"},
+				},
+			},
+			expected: Capabilities{Tools: true, Reasoning: true},
+		},
+		{
+			name: "reports required reasoning for a template with levels, no none level and no switch",
+			resp: llamaCppPropsResponse{
+				ChatTemplate:     "{{- 'Reasoning: ' + reasoning_effort -}}",
+				ChatTemplateCaps: llamaCppChatTemplateCaps{ReasoningEffortLevels: []string{"low", "medium", "high"}},
+			},
+			expected: Capabilities{Reasoning: true, ReasoningRequired: true},
+		},
+		{
+			name: "reports reasoning that can be turned off when the switch comes with levels",
+			resp: llamaCppPropsResponse{
+				ChatTemplate:     "{%- if enable_thinking -%}{{- reasoning_effort -}}{%- endif -%}",
+				ChatTemplateCaps: llamaCppChatTemplateCaps{ReasoningEffortLevels: []string{"low", "high"}},
+			},
+			expected: Capabilities{Reasoning: true},
+		},
+		{
+			name:     "reports no capabilities when the server lists none",
+			resp:     llamaCppPropsResponse{ChatTemplate: "{{- messages[0].content -}}"},
+			expected: Capabilities{},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			tc.resp.DefaultGenerationSettings.ContextSize = 16384
+			// when
+			result, err := fromLlamaCppToModelInfo(tc.resp, "inkling-2-mini")
+			// then
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, result.Capabilities)
+		})
+	}
+}

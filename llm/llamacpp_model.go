@@ -82,6 +82,18 @@ type llamaCppError struct {
 
 type llamaCppPropsResponse struct {
 	DefaultGenerationSettings llamaCppGenerationSettings `json:"default_generation_settings"`
+	ChatTemplate              string                     `json:"chat_template"`
+	ChatTemplateCaps          llamaCppChatTemplateCaps   `json:"chat_template_caps"`
+	Modalities                llamaCppModalities         `json:"modalities"`
+}
+
+type llamaCppChatTemplateCaps struct {
+	SupportsTools         bool     `json:"supports_tools"`
+	ReasoningEffortLevels []string `json:"reasoning_effort_levels"`
+}
+
+type llamaCppModalities struct {
+	Vision bool `json:"vision"`
 }
 
 type llamaCppGenerationSettings struct {

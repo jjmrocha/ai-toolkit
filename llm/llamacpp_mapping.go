@@ -3,11 +3,18 @@ package llm
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jjmrocha/go-algo/fn"
 )
 
-const llamaCppTypeFunction = "function"
+const (
+	llamaCppTypeFunction = "function"
+
+	llamaCppEffortNone      = "none"
+	llamaCppReasoningSwitch = "enable_thinking"
+)
 
 func toLlamaCppMessages(messages []Message) ([]llamaCppMessage, error) {
 	convertedMessages := make([]llamaCppMessage, 0, len(messages))
@@ -97,7 +104,7 @@ func toLlamaCppTools(tools []Tool) []llamaCppTool {
 
 func toLlamaCppReasoningEffort(e Effort) string {
 	if e == EffortOff {
-		return "none"
+		return llamaCppEffortNone
 	}
 
 	return e.reasoningLevel()
@@ -142,9 +149,19 @@ func fromLlamaCppToModelInfo(resp llamaCppPropsResponse, model string) (*ModelIn
 		return nil, fmt.Errorf("llamacpp: %w: %q", ErrMissingContextLength, model)
 	}
 
+	levels := resp.ChatTemplateCaps.ReasoningEffortLevels
+	hasLevels := len(levels) > 0
+	hasSwitch := strings.Contains(resp.ChatTemplate, llamaCppReasoningSwitch)
+
 	return &ModelInfo{
 		Provider:    ProviderLlamaCpp,
 		Name:        model,
 		ContextSize: contextSize,
+		Capabilities: Capabilities{
+			Tools:             resp.ChatTemplateCaps.SupportsTools,
+			Reasoning:         hasLevels || hasSwitch,
+			ReasoningRequired: hasLevels && !hasSwitch && !slices.Contains(levels, llamaCppEffortNone),
+			Images:            resp.Modalities.Vision,
+		},
 	}, nil
 }
