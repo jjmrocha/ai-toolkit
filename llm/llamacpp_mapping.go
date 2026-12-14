@@ -32,6 +32,14 @@ func toLlamaCppMessages(messages []Message) []llamaCppMessage {
 	return convertedMessages
 }
 
+func toLlamaCppReasoningEffort(e Effort) string {
+	if e == EffortOff {
+		return "none"
+	}
+
+	return e.reasoningLevel()
+}
+
 func fromLlamaCppToAssistantMessage(stream *llamaCppStream) *AssistantMessage {
 	return &AssistantMessage{
 		Content:    stream.content.String(),

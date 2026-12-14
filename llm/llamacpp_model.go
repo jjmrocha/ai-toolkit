@@ -1,11 +1,12 @@
 package llm
 
 type llamaCppChatRequest struct {
-	Model         string                `json:"model"`
-	Messages      []llamaCppMessage     `json:"messages"`
-	MaxTokens     int                   `json:"max_tokens,omitempty"`
-	Stream        bool                  `json:"stream"`
-	StreamOptions llamaCppStreamOptions `json:"stream_options"`
+	Model           string                `json:"model"`
+	Messages        []llamaCppMessage     `json:"messages"`
+	MaxTokens       int                   `json:"max_tokens,omitempty"`
+	ReasoningEffort string                `json:"reasoning_effort"`
+	Stream          bool                  `json:"stream"`
+	StreamOptions   llamaCppStreamOptions `json:"stream_options"`
 }
 
 type llamaCppStreamOptions struct {

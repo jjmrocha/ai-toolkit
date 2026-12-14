@@ -38,13 +38,14 @@ func newLlamaCpp(cfg Config) *llamaCpp {
 	}
 }
 
-func (l *llamaCpp) chat(ctx context.Context, model string, _ Effort, messages []Message, _ []Tool) (*AssistantMessage, error) {
+func (l *llamaCpp) chat(ctx context.Context, model string, effort Effort, messages []Message, _ []Tool) (*AssistantMessage, error) {
 	request := llamaCppChatRequest{
-		Model:         model,
-		Messages:      toLlamaCppMessages(messages),
-		MaxTokens:     l.maxTokens,
-		Stream:        true,
-		StreamOptions: llamaCppStreamOptions{IncludeUsage: true},
+		Model:           model,
+		Messages:        toLlamaCppMessages(messages),
+		MaxTokens:       l.maxTokens,
+		ReasoningEffort: toLlamaCppReasoningEffort(effort),
+		Stream:          true,
+		StreamOptions:   llamaCppStreamOptions{IncludeUsage: true},
 	}
 
 	resp, err := l.client.R().

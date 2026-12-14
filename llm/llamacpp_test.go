@@ -29,32 +29,37 @@ func TestLlamaCppChat(t *testing.T) {
 	requestCases := []struct {
 		name         string
 		maxTokens    int
+		effort       Effort
 		expectedBody map[string]any
 	}{
 		{
-			name: "asks for a streamed reply with token usage and no token limit",
+			name:   "asks for a streamed reply with token usage, no reasoning and no token limit",
+			effort: EffortOff,
 			expectedBody: map[string]any{
 				"model": "lfm3-omni-2b",
 				"messages": []any{
 					map[string]any{"role": "system", "content": "You are concise."},
 					map[string]any{"role": "user", "content": "What is the capital of Portugal?"},
 				},
-				"stream":         true,
-				"stream_options": map[string]any{"include_usage": true},
+				"reasoning_effort": "none",
+				"stream":           true,
+				"stream_options":   map[string]any{"include_usage": true},
 			},
 		},
 		{
-			name:      "sends the token limit when one is configured",
+			name:      "sends the token limit and the effort when they are set",
 			maxTokens: 256,
+			effort:    EffortMedium,
 			expectedBody: map[string]any{
 				"model": "lfm3-omni-2b",
 				"messages": []any{
 					map[string]any{"role": "system", "content": "You are concise."},
 					map[string]any{"role": "user", "content": "What is the capital of Portugal?"},
 				},
-				"max_tokens":     float64(256),
-				"stream":         true,
-				"stream_options": map[string]any{"include_usage": true},
+				"max_tokens":       float64(256),
+				"reasoning_effort": "medium",
+				"stream":           true,
+				"stream_options":   map[string]any{"include_usage": true},
 			},
 		},
 	}
@@ -74,7 +79,7 @@ func TestLlamaCppChat(t *testing.T) {
 				writeSSE(t, w, `[DONE]`)
 			})
 			// when
-			_, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+			_, err := l.chat(t.Context(), "lfm3-omni-2b", tc.effort, messages, nil)
 			// then
 			require.NoError(t, err)
 			assert.Equal(t, http.MethodPost, gotMethod)

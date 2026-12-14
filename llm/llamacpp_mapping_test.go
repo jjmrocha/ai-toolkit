@@ -52,3 +52,24 @@ func TestToLlamaCppMessages(t *testing.T) {
 		assert.Empty(t, result)
 	})
 }
+
+func TestToLlamaCppReasoningEffort(t *testing.T) {
+	cases := []struct {
+		effort   Effort
+		expected string
+	}{
+		{effort: EffortOff, expected: "none"},
+		{effort: EffortLow, expected: "low"},
+		{effort: EffortMedium, expected: "medium"},
+		{effort: EffortMax, expected: "high"},
+	}
+
+	for _, tc := range cases {
+		t.Run(string(tc.effort), func(t *testing.T) {
+			// when
+			result := toLlamaCppReasoningEffort(tc.effort)
+			// then
+			assert.Equal(t, tc.expected, result)
+		})
+	}
+}
