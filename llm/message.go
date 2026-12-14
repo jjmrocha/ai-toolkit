@@ -119,9 +119,9 @@ func (AssistantMessage) Role() RoleName {
 
 func (AssistantMessage) isMessage() {}
 
-// ToolMessage returns the result of a [ToolCall] to the model. OpenRouter and
-// Anthropic match it to the call by ID and Ollama by tool name, so it carries
-// both.
+// ToolMessage returns the result of a [ToolCall] to the model. OpenRouter,
+// Anthropic and llama.cpp match it to the call by ID and Ollama by tool name, so
+// it carries both.
 type ToolMessage struct {
 	// ToolCallID is the ID of the [ToolCall].
 	ToolCallID string

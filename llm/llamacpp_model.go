@@ -3,6 +3,7 @@ package llm
 type llamaCppChatRequest struct {
 	Model           string                `json:"model"`
 	Messages        []llamaCppMessage     `json:"messages"`
+	Tools           []llamaCppTool        `json:"tools,omitempty"`
 	MaxTokens       int                   `json:"max_tokens,omitempty"`
 	ReasoningEffort string                `json:"reasoning_effort"`
 	Stream          bool                  `json:"stream"`
@@ -14,8 +15,32 @@ type llamaCppStreamOptions struct {
 }
 
 type llamaCppMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string             `json:"role"`
+	Content    string             `json:"content"`
+	ToolCalls  []llamaCppToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string             `json:"tool_call_id,omitempty"`
+}
+
+type llamaCppToolCall struct {
+	ID       string                   `json:"id"`
+	Type     string                   `json:"type"`
+	Function llamaCppToolCallFunction `json:"function"`
+}
+
+type llamaCppToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type llamaCppTool struct {
+	Type     string               `json:"type"`
+	Function llamaCppToolFunction `json:"function"`
+}
+
+type llamaCppToolFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
 type llamaCppStreamChunk struct {
@@ -30,7 +55,14 @@ type llamaCppStreamChoice struct {
 }
 
 type llamaCppStreamDelta struct {
-	Content string `json:"content"`
+	Content   string                   `json:"content"`
+	ToolCalls []llamaCppStreamToolCall `json:"tool_calls"`
+}
+
+type llamaCppStreamToolCall struct {
+	Index    int                      `json:"index"`
+	ID       string                   `json:"id"`
+	Function llamaCppToolCallFunction `json:"function"`
 }
 
 type llamaCppUsage struct {

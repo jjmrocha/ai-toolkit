@@ -1,6 +1,15 @@
 package llm
 
-func toLlamaCppMessages(messages []Message) []llamaCppMessage {
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/jjmrocha/go-algo/fn"
+)
+
+const llamaCppTypeFunction = "function"
+
+func toLlamaCppMessages(messages []Message) ([]llamaCppMessage, error) {
 	convertedMessages := make([]llamaCppMessage, 0, len(messages))
 
 	for _, m := range messages {
@@ -21,15 +30,69 @@ func toLlamaCppMessages(messages []Message) []llamaCppMessage {
 			convertedMessages = append(convertedMessages, llamaCppMsg)
 		case AssistantRole:
 			msg := messageValue[AssistantMessage](m)
+			toolCalls, err := toLlamaCppToolCalls(msg.ToolCalls)
+			if err != nil {
+				return nil, err
+			}
+
 			llamaCppMsg := llamaCppMessage{
-				Role:    string(AssistantRole),
-				Content: msg.Content,
+				Role:      string(AssistantRole),
+				Content:   msg.Content,
+				ToolCalls: toolCalls,
+			}
+			convertedMessages = append(convertedMessages, llamaCppMsg)
+		case ToolRole:
+			msg := messageValue[ToolMessage](m)
+			llamaCppMsg := llamaCppMessage{
+				Role:       string(ToolRole),
+				Content:    msg.Content,
+				ToolCallID: msg.ToolCallID,
 			}
 			convertedMessages = append(convertedMessages, llamaCppMsg)
 		}
 	}
 
-	return convertedMessages
+	return convertedMessages, nil
+}
+
+func toLlamaCppToolCalls(calls []ToolCall) ([]llamaCppToolCall, error) {
+	var toolCalls []llamaCppToolCall
+
+	for _, call := range calls {
+		args, err := json.Marshal(call.Arguments)
+		if err != nil {
+			return nil, fmt.Errorf("llamacpp: encoding tool call arguments: %w", err)
+		}
+
+		toolCall := llamaCppToolCall{
+			ID:   call.ID,
+			Type: llamaCppTypeFunction,
+			Function: llamaCppToolCallFunction{
+				Name:      call.Name,
+				Arguments: string(args),
+			},
+		}
+		toolCalls = append(toolCalls, toolCall)
+	}
+
+	return toolCalls, nil
+}
+
+func toLlamaCppTools(tools []Tool) []llamaCppTool {
+	if len(tools) == 0 {
+		return nil
+	}
+
+	return fn.Map(tools, func(t Tool) llamaCppTool {
+		return llamaCppTool{
+			Type: llamaCppTypeFunction,
+			Function: llamaCppToolFunction{
+				Name:        t.Name,
+				Description: t.Description,
+				Parameters:  t.Schema,
+			},
+		}
+	})
 }
 
 func toLlamaCppReasoningEffort(e Effort) string {
@@ -40,8 +103,8 @@ func toLlamaCppReasoningEffort(e Effort) string {
 	return e.reasoningLevel()
 }
 
-func fromLlamaCppToAssistantMessage(stream *llamaCppStream) *AssistantMessage {
-	return &AssistantMessage{
+func fromLlamaCppToAssistantMessage(stream *llamaCppStream) (*AssistantMessage, error) {
+	result := AssistantMessage{
 		Content:    stream.content.String(),
 		StopReason: stream.finishReason,
 		Stats: Stats{
@@ -51,4 +114,24 @@ func fromLlamaCppToAssistantMessage(stream *llamaCppStream) *AssistantMessage {
 			CacheReadTokens: stream.usage.PromptTokensDetails.CachedTokens,
 		},
 	}
+
+	for _, call := range stream.toolCalls {
+		var args map[string]any
+
+		if call.Function.Arguments != "" {
+			byteArgs := []byte(call.Function.Arguments)
+			if err := json.Unmarshal(byteArgs, &args); err != nil {
+				return nil, fmt.Errorf("llamacpp: decoding tool call arguments: %w", err)
+			}
+		}
+
+		call := ToolCall{
+			ID:        call.ID,
+			Name:      call.Function.Name,
+			Arguments: args,
+		}
+		result.ToolCalls = append(result.ToolCalls, call)
+	}
+
+	return &result, nil
 }

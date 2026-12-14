@@ -38,10 +38,16 @@ func newLlamaCpp(cfg Config) *llamaCpp {
 	}
 }
 
-func (l *llamaCpp) chat(ctx context.Context, model string, effort Effort, messages []Message, _ []Tool) (*AssistantMessage, error) {
+func (l *llamaCpp) chat(ctx context.Context, model string, effort Effort, messages []Message, tools []Tool) (*AssistantMessage, error) {
+	convertedMessages, err := toLlamaCppMessages(messages)
+	if err != nil {
+		return nil, err
+	}
+
 	request := llamaCppChatRequest{
 		Model:           model,
-		Messages:        toLlamaCppMessages(messages),
+		Messages:        convertedMessages,
+		Tools:           toLlamaCppTools(tools),
 		MaxTokens:       l.maxTokens,
 		ReasoningEffort: toLlamaCppReasoningEffort(effort),
 		Stream:          true,
@@ -77,7 +83,7 @@ func readLlamaCppStream(body io.Reader) (*AssistantMessage, error) {
 		}
 
 		if data == "[DONE]" {
-			return fromLlamaCppToAssistantMessage(&stream), nil
+			return fromLlamaCppToAssistantMessage(&stream)
 		}
 
 		var chunk llamaCppStreamChunk
@@ -97,6 +103,7 @@ func readLlamaCppStream(body io.Reader) (*AssistantMessage, error) {
 
 type llamaCppStream struct {
 	content      strings.Builder
+	toolCalls    []llamaCppToolCall
 	finishReason string
 	usage        llamaCppUsage
 }
@@ -116,9 +123,42 @@ func (s *llamaCppStream) apply(chunk llamaCppStreamChunk) error {
 		if choice.FinishReason != "" {
 			s.finishReason = choice.FinishReason
 		}
+
+		toolCalls, err := mergeLlamaCppToolCalls(s.toolCalls, choice.Delta.ToolCalls)
+		if err != nil {
+			return err
+		}
+
+		s.toolCalls = toolCalls
 	}
 
 	return nil
+}
+
+func mergeLlamaCppToolCalls(toolCalls []llamaCppToolCall, fragments []llamaCppStreamToolCall) ([]llamaCppToolCall, error) {
+	for _, fragment := range fragments {
+		if fragment.Index < 0 || fragment.Index > len(toolCalls) {
+			return nil, fmt.Errorf("llamacpp: tool call index %d out of order", fragment.Index)
+		}
+
+		if fragment.Index == len(toolCalls) {
+			var toolCall llamaCppToolCall
+			toolCalls = append(toolCalls, toolCall)
+		}
+
+		toolCall := &toolCalls[fragment.Index]
+		if fragment.ID != "" {
+			toolCall.ID = fragment.ID
+		}
+
+		if fragment.Function.Name != "" {
+			toolCall.Function.Name = fragment.Function.Name
+		}
+
+		toolCall.Function.Arguments += fragment.Function.Arguments
+	}
+
+	return toolCalls, nil
 }
 
 func (l *llamaCpp) modelInfo(_ context.Context, _ string) (*ModelInfo, error) {

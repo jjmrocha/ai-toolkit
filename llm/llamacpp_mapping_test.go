@@ -4,14 +4,23 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestToLlamaCppMessages(t *testing.T) {
 	expected := []llamaCppMessage{
 		{Role: "system", Content: "You are concise."},
 		{Role: "user", Content: "What is the capital of Portugal?"},
-		{Role: "assistant", Content: "Lisbon."},
+		{
+			Role: "assistant",
+			ToolCalls: []llamaCppToolCall{
+				{ID: "call_1", Type: "function", Function: llamaCppToolCallFunction{Name: "get_weather", Arguments: `{"city":"Lisbon"}`}},
+			},
+		},
+		{Role: "tool", Content: "18C, sunny", ToolCallID: "call_1"},
+		{Role: "assistant", Content: "Lisbon, and it is sunny."},
 	}
+	toolCalls := []ToolCall{{ID: "call_1", Name: "get_weather", Arguments: map[string]any{"city": "Lisbon"}}}
 
 	cases := []struct {
 		name     string
@@ -22,7 +31,9 @@ func TestToLlamaCppMessages(t *testing.T) {
 			messages: []Message{
 				SystemMessage{Content: "You are concise."},
 				UserMessage{Content: "What is the capital of Portugal?"},
-				AssistantMessage{Content: "Lisbon."},
+				AssistantMessage{ToolCalls: toolCalls},
+				ToolMessage{ToolCallID: "call_1", ToolName: "get_weather", Content: "18C, sunny"},
+				AssistantMessage{Content: "Lisbon, and it is sunny."},
 			},
 		},
 		{
@@ -30,7 +41,9 @@ func TestToLlamaCppMessages(t *testing.T) {
 			messages: []Message{
 				&SystemMessage{Content: "You are concise."},
 				&UserMessage{Content: "What is the capital of Portugal?"},
-				&AssistantMessage{Content: "Lisbon."},
+				&AssistantMessage{ToolCalls: toolCalls},
+				&ToolMessage{ToolCallID: "call_1", ToolName: "get_weather", Content: "18C, sunny"},
+				&AssistantMessage{Content: "Lisbon, and it is sunny."},
 			},
 		},
 	}
@@ -38,18 +51,46 @@ func TestToLlamaCppMessages(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// when
-			result := toLlamaCppMessages(tc.messages)
+			result, err := toLlamaCppMessages(tc.messages)
 			// then
+			require.NoError(t, err)
 			assert.Equal(t, expected, result)
 		})
 	}
 
 	t.Run("empty input yields an empty list, not nil", func(t *testing.T) {
 		// when
-		result := toLlamaCppMessages(nil)
+		result, err := toLlamaCppMessages(nil)
 		// then
+		require.NoError(t, err)
 		assert.NotNil(t, result)
 		assert.Empty(t, result)
+	})
+}
+
+func TestToLlamaCppTools(t *testing.T) {
+	t.Run("no tools yields nil", func(t *testing.T) {
+		// when
+		result := toLlamaCppTools([]Tool{})
+		// then
+		assert.Nil(t, result)
+	})
+
+	t.Run("maps every tool onto a function definition, in order", func(t *testing.T) {
+		// given
+		schema := map[string]any{"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}}}
+		tools := []Tool{
+			{Name: "get_weather", Description: "Get the weather for a city", Schema: schema},
+			{Name: "get_time", Description: "Get the current time"},
+		}
+		expected := []llamaCppTool{
+			{Type: "function", Function: llamaCppToolFunction{Name: "get_weather", Description: "Get the weather for a city", Parameters: schema}},
+			{Type: "function", Function: llamaCppToolFunction{Name: "get_time", Description: "Get the current time"}},
+		}
+		// when
+		result := toLlamaCppTools(tools)
+		// then
+		assert.Equal(t, expected, result)
 	})
 }
 

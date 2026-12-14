@@ -161,6 +161,81 @@ func TestLlamaCppChat(t *testing.T) {
 		assert.Equal(t, "Lisbon.", result.Content)
 	})
 
+	t.Run("sends the tools, the earlier calls and their results, even an empty result", func(t *testing.T) {
+		// given
+		var gotBody []byte
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, r *http.Request) {
+			gotBody, _ = io.ReadAll(r.Body)
+			writeSSE(t, w, `[DONE]`)
+		})
+		conversation := []Message{
+			UserMessage{Content: "Delete notes.txt"},
+			AssistantMessage{ToolCalls: []ToolCall{{ID: "call_1", Name: "delete_file", Arguments: map[string]any{"path": "notes.txt"}}}},
+			ToolMessage{ToolCallID: "call_1", ToolName: "delete_file", Content: ""},
+		}
+		tools := []Tool{{Name: "delete_file", Description: "Delete a file", Schema: map[string]any{"type": "object"}}}
+		expectedMessages := []any{
+			map[string]any{"role": "user", "content": "Delete notes.txt"},
+			map[string]any{
+				"role":    "assistant",
+				"content": "",
+				"tool_calls": []any{
+					map[string]any{
+						"id":       "call_1",
+						"type":     "function",
+						"function": map[string]any{"name": "delete_file", "arguments": `{"path":"notes.txt"}`},
+					},
+				},
+			},
+			map[string]any{"role": "tool", "content": "", "tool_call_id": "call_1"},
+		}
+		expectedTools := []any{
+			map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        "delete_file",
+					"description": "Delete a file",
+					"parameters":  map[string]any{"type": "object"},
+				},
+			},
+		}
+		// when
+		_, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, conversation, tools)
+		// then
+		require.NoError(t, err)
+
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(gotBody, &body))
+		assert.Equal(t, expectedMessages, body["messages"])
+		assert.Equal(t, expectedTools, body["tools"])
+	})
+
+	t.Run("joins tool calls from their pieces by index", func(t *testing.T) {
+		// given
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			writeSSE(t, w,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}`,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"tool_calls":[{"index":0,"id":"zDR3ozug","type":"function","function":{"name":"get_weather","arguments":"{"}}]}}]}`,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"city\":\"Lisbon\"}"}}]}}]}`,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"tool_calls":[{"index":1,"id":"6Uujmv7X","type":"function","function":{"name":"get_time","arguments":"{}"}}]}}]}`,
+				`{"choices":[{"finish_reason":"tool_calls","index":0,"delta":{}}]}`,
+				`[DONE]`,
+			)
+		})
+		expected := &AssistantMessage{
+			ToolCalls: []ToolCall{
+				{ID: "zDR3ozug", Name: "get_weather", Arguments: map[string]any{"city": "Lisbon"}},
+				{ID: "6Uujmv7X", Name: "get_time", Arguments: map[string]any{}},
+			},
+			StopReason: "tool_calls",
+		}
+		// when
+		result, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
+
 	t.Run("returns the server's message on an error status", func(t *testing.T) {
 		// given
 		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
@@ -198,6 +273,23 @@ func TestLlamaCppChat(t *testing.T) {
 			name:     "returns an error when the stream ends before done",
 			events:   []string{`{"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Lis"}}]}`},
 			expected: "llamacpp: stream ended before done",
+		},
+		{
+			name: "returns an error when the token limit cuts the tool call arguments short",
+			events: []string{
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"tool_calls":[{"index":0,"id":"zDR3ozug","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Lis"}}]}}]}`,
+				`{"choices":[{"finish_reason":"length","index":0,"delta":{}}]}`,
+				`[DONE]`,
+			},
+			expected: "llamacpp: decoding tool call arguments",
+		},
+		{
+			name: "returns an error when a tool call index skips ahead",
+			events: []string{
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"tool_calls":[{"index":3,"id":"zDR3ozug","type":"function","function":{"name":"get_weather","arguments":"{}"}}]}}]}`,
+				`[DONE]`,
+			},
+			expected: "llamacpp: tool call index 3 out of order",
 		},
 	}
 
