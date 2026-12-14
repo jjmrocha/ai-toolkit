@@ -12,6 +12,9 @@ const (
 	ProviderOllama Provider = "ollama"
 	// ProviderAnthropic selects the Anthropic backend (https://www.anthropic.com).
 	ProviderAnthropic Provider = "anthropic"
+	// ProviderLlamaCpp selects a running llama.cpp server
+	// (https://github.com/ggml-org/llama.cpp).
+	ProviderLlamaCpp Provider = "llamacpp"
 )
 
 type llmProvider interface {
@@ -27,6 +30,8 @@ func newProvider(cfg Config) (llmProvider, error) {
 		return newOllama(cfg), nil
 	case ProviderAnthropic:
 		return newAnthropic(cfg)
+	case ProviderLlamaCpp:
+		return newLlamaCpp(cfg), nil
 	default:
 		return nil, ErrUnsupportedProvider
 	}

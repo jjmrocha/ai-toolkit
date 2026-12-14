@@ -1,0 +1,125 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/jjmrocha/ai-toolkit/internal/rest"
+)
+
+const (
+	llamaCppBaseURL      = "http://localhost:9931"
+	llamaCppChatEndpoint = "/v1/chat/completions"
+)
+
+type llamaCpp struct {
+	client    *resty.Client
+	maxTokens int
+}
+
+func newLlamaCpp(cfg Config) *llamaCpp {
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = llamaCppBaseURL
+	}
+
+	client := rest.NewClient(cfg.BaseURL)
+	if cfg.APIKey != "" {
+		client.SetAuthToken(cfg.APIKey)
+	}
+
+	return &llamaCpp{
+		client:    client,
+		maxTokens: cfg.MaxTokens,
+	}
+}
+
+func (l *llamaCpp) chat(ctx context.Context, model string, _ Effort, messages []Message, _ []Tool) (*AssistantMessage, error) {
+	request := llamaCppChatRequest{
+		Model:         model,
+		Messages:      toLlamaCppMessages(messages),
+		MaxTokens:     l.maxTokens,
+		Stream:        true,
+		StreamOptions: llamaCppStreamOptions{IncludeUsage: true},
+	}
+
+	resp, err := l.client.R().
+		SetContext(ctx).
+		SetBody(request).
+		SetDoNotParseResponse(true).
+		Post(llamaCppChatEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("llamacpp: sending request: %w", err)
+	}
+
+	body := rest.WithIdleTimeout(resp.RawBody(), rest.IdleTimeout)
+	defer func() { _ = body.Close() }()
+
+	if resp.IsError() {
+		message, _ := io.ReadAll(body)
+		return nil, fmt.Errorf("llamacpp: unexpected status %d: %s", resp.StatusCode(), message)
+	}
+
+	return readLlamaCppStream(body)
+}
+
+func readLlamaCppStream(body io.Reader) (*AssistantMessage, error) {
+	var stream llamaCppStream
+
+	for data, err := range rest.Events(body) {
+		if err != nil {
+			return nil, fmt.Errorf("llamacpp: reading stream: %w", err)
+		}
+
+		if data == "[DONE]" {
+			return fromLlamaCppToAssistantMessage(&stream), nil
+		}
+
+		var chunk llamaCppStreamChunk
+		err = json.Unmarshal([]byte(data), &chunk)
+		if err != nil {
+			return nil, fmt.Errorf("llamacpp: reading stream: %w", err)
+		}
+
+		err = stream.apply(chunk)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return nil, errors.New("llamacpp: stream ended before done")
+}
+
+type llamaCppStream struct {
+	content      strings.Builder
+	finishReason string
+	usage        llamaCppUsage
+}
+
+func (s *llamaCppStream) apply(chunk llamaCppStreamChunk) error {
+	if chunk.Error != nil {
+		return fmt.Errorf("llamacpp: api error: %s", chunk.Error.Message)
+	}
+
+	if chunk.Usage != nil {
+		s.usage = *chunk.Usage
+	}
+
+	for _, choice := range chunk.Choices {
+		s.content.WriteString(choice.Delta.Content)
+
+		if choice.FinishReason != "" {
+			s.finishReason = choice.FinishReason
+		}
+	}
+
+	return nil
+}
+
+func (l *llamaCpp) modelInfo(_ context.Context, _ string) (*ModelInfo, error) {
+	return nil, errors.New("llamacpp: model info is not supported yet")
+}

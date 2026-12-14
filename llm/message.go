@@ -68,8 +68,9 @@ type AssistantMessage struct {
 	Stats Stats
 
 	// StopReason is the provider's own reason the model stopped, such as
-	// Anthropic's "end_turn" or "max_tokens", OpenRouter's "stop" or "length", or
-	// Ollama's "stop". Empty when [LLM.Chat] did not produce the message.
+	// Anthropic's "end_turn" or "max_tokens", OpenRouter's and llama.cpp's "stop" or
+	// "length", or Ollama's "stop". Empty when [LLM.Chat] did not produce the
+	// message.
 	StopReason string
 
 	// Model is the id of the model the request named. Empty when [LLM.Chat] did
@@ -103,7 +104,8 @@ type Stats struct {
 	// together.
 	TotalTokens int
 	// CacheWriteTokens is the number of prompt tokens written to the prompt cache.
-	// Zero when the provider does not report it, as with [ProviderOllama].
+	// Zero when the provider does not report it, as with [ProviderOllama] and
+	// [ProviderLlamaCpp].
 	CacheWriteTokens int
 	// CacheReadTokens is the number of prompt tokens read from the prompt cache.
 	// Zero when the provider does not report it.

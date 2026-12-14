@@ -1,0 +1,223 @@
+package llm
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNewLlamaCpp(t *testing.T) {
+	t.Run("applies the default base URL when none is provided", func(t *testing.T) {
+		// when
+		result := newLlamaCpp(Config{})
+		// then
+		assert.Equal(t, llamaCppBaseURL, result.client.BaseURL)
+	})
+}
+
+func TestLlamaCppChat(t *testing.T) {
+	messages := []Message{
+		SystemMessage{Content: "You are concise."},
+		UserMessage{Content: "What is the capital of Portugal?"},
+	}
+
+	requestCases := []struct {
+		name         string
+		maxTokens    int
+		expectedBody map[string]any
+	}{
+		{
+			name: "asks for a streamed reply with token usage and no token limit",
+			expectedBody: map[string]any{
+				"model": "lfm3-omni-2b",
+				"messages": []any{
+					map[string]any{"role": "system", "content": "You are concise."},
+					map[string]any{"role": "user", "content": "What is the capital of Portugal?"},
+				},
+				"stream":         true,
+				"stream_options": map[string]any{"include_usage": true},
+			},
+		},
+		{
+			name:      "sends the token limit when one is configured",
+			maxTokens: 256,
+			expectedBody: map[string]any{
+				"model": "lfm3-omni-2b",
+				"messages": []any{
+					map[string]any{"role": "system", "content": "You are concise."},
+					map[string]any{"role": "user", "content": "What is the capital of Portugal?"},
+				},
+				"max_tokens":     float64(256),
+				"stream":         true,
+				"stream_options": map[string]any{"include_usage": true},
+			},
+		},
+	}
+
+	for _, tc := range requestCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			var (
+				gotMethod string
+				gotPath   string
+				gotBody   []byte
+			)
+			l := newTestLlamaCpp(t, Config{MaxTokens: tc.maxTokens}, func(w http.ResponseWriter, r *http.Request) {
+				gotMethod = r.Method
+				gotPath = r.URL.Path
+				gotBody, _ = io.ReadAll(r.Body)
+				writeSSE(t, w, `[DONE]`)
+			})
+			// when
+			_, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+			// then
+			require.NoError(t, err)
+			assert.Equal(t, http.MethodPost, gotMethod)
+			assert.Equal(t, "/v1/chat/completions", gotPath)
+
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(gotBody, &body))
+			assert.Equal(t, tc.expectedBody, body)
+		})
+	}
+
+	authCases := []struct {
+		name     string
+		apiKey   string
+		expected string
+	}{
+		{name: "sends the API key as a bearer token when one is set", apiKey: "sk-test", expected: "Bearer sk-test"},
+		{name: "sends no authorization header when no API key is set", apiKey: "", expected: ""},
+	}
+
+	for _, tc := range authCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			gotAuth := "not called"
+			l := newTestLlamaCpp(t, Config{APIKey: tc.apiKey}, func(w http.ResponseWriter, r *http.Request) {
+				gotAuth = r.Header.Get("Authorization")
+				writeSSE(t, w, `[DONE]`)
+			})
+			// when
+			_, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+			// then
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, gotAuth)
+		})
+	}
+
+	t.Run("joins the streamed text and takes the stop reason and usage from the stream", func(t *testing.T) {
+		// given
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			writeSSE(t, w,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}`,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Lis"}}]}`,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"content":"bon."}}]}`,
+				`{"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}`,
+				`{"choices":[],"usage":{"completion_tokens":10,"prompt_tokens":26,"total_tokens":36,"prompt_tokens_details":{"cached_tokens":22}}}`,
+				`[DONE]`,
+			)
+		})
+		expected := &AssistantMessage{
+			Content:    "Lisbon.",
+			StopReason: "stop",
+			Stats: Stats{
+				PromptTokens:    26,
+				OutputTokens:    10,
+				TotalTokens:     36,
+				CacheReadTokens: 22,
+			},
+		}
+		// when
+		result, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("leaves the reasoning text out of the reply", func(t *testing.T) {
+		// given
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			writeSSE(t, w,
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"The user asks about Portugal."}}]}`,
+				`{"choices":[{"finish_reason":"stop","index":0,"delta":{"content":"Lisbon."}}]}`,
+				`[DONE]`,
+			)
+		})
+		// when
+		result, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "Lisbon.", result.Content)
+	})
+
+	t.Run("returns the server's message on an error status", func(t *testing.T) {
+		// given
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(t, w, `{"error":{"code":400,"message":"model 'lfm3-omni-2b' not found","type":"invalid_request_error"}}`)
+		})
+		// when
+		result, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+		// then
+		assert.Nil(t, result)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "llamacpp: unexpected status 400")
+		assert.Contains(t, err.Error(), "model 'lfm3-omni-2b' not found")
+	})
+
+	streamErrorCases := []struct {
+		name     string
+		events   []string
+		expected string
+	}{
+		{
+			name: "returns an error when the server reports one mid-stream",
+			events: []string{
+				`{"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Lis"}}]}`,
+				`{"error":{"code":500,"message":"failed to decode","type":"server_error"}}`,
+			},
+			expected: "llamacpp: api error: failed to decode",
+		},
+		{
+			name:     "returns an error when a chunk is not valid JSON",
+			events:   []string{`{"choices":`, `[DONE]`},
+			expected: "llamacpp: reading stream",
+		},
+		{
+			name:     "returns an error when the stream ends before done",
+			events:   []string{`{"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Lis"}}]}`},
+			expected: "llamacpp: stream ended before done",
+		},
+	}
+
+	for _, tc := range streamErrorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+				writeSSE(t, w, tc.events...)
+			})
+			// when
+			result, err := l.chat(t.Context(), "lfm3-omni-2b", EffortOff, messages, nil)
+			// then
+			assert.Nil(t, result)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.expected)
+		})
+	}
+}
+
+func newTestLlamaCpp(t testing.TB, cfg Config, handler http.HandlerFunc) *llamaCpp {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	cfg.BaseURL = server.URL
+
+	return newLlamaCpp(cfg)
+}

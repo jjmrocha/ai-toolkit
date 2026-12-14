@@ -47,6 +47,14 @@ func TestNew(t *testing.T) {
 		})
 	}
 
+	t.Run("creates a llama.cpp client without an API key", func(t *testing.T) {
+		// when
+		result, err := New(Config{Provider: ProviderLlamaCpp})
+		// then
+		require.NoError(t, err)
+		assert.IsType(t, &llamaCpp{}, result.provider)
+	})
+
 	t.Run("sends no request to the provider", func(t *testing.T) {
 		// given
 		requests := 0
