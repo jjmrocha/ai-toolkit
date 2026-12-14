@@ -8,7 +8,8 @@ type Config struct {
 	// BaseURL overrides the provider's default endpoint. Optional.
 	BaseURL string
 	// APIKey authenticates requests to the provider. Required for
-	// [ProviderOpenRouter]; [ProviderOllama] ignores it.
+	// [ProviderOpenRouter] and optional for [ProviderLlamaCpp]; [ProviderOllama]
+	// ignores it.
 	APIKey string `json:"-"`
 	// Model is the decision model to use. Required.
 	Model string

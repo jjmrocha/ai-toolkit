@@ -79,6 +79,16 @@ func TestNew(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "nimble", result.CurrentModel())
 	})
+
+	t.Run("valid llama.cpp config without api key returns a configured Decision", func(t *testing.T) {
+		// given
+		cfg := Config{Provider: ProviderLlamaCpp, Model: "kev-4b"}
+		// when
+		result, err := New(cfg)
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "kev-4b", result.CurrentModel())
+	})
 }
 
 func TestDecisionAsk(t *testing.T) {

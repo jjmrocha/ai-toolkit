@@ -12,6 +12,11 @@ const ProviderOpenRouter Provider = "openrouter"
 // no API key: Config.APIKey is ignored.
 const ProviderOllama Provider = "ollama"
 
+// ProviderLlamaCpp selects a running llama.cpp server
+// (https://github.com/ggml-org/llama.cpp). Config.APIKey is optional: set it for
+// a server that was started with an API key.
+const ProviderLlamaCpp Provider = "llamacpp"
+
 type decisionProvider interface {
 	ask(ctx context.Context, model string, req Request) (*Response, error)
 }

@@ -36,6 +36,8 @@ func New(cfg Config) (*Decision, error) {
 		return &Decision{provider: p, model: cfg.Model}, nil
 	case ProviderOllama:
 		return &Decision{provider: newOllama(cfg), model: cfg.Model}, nil
+	case ProviderLlamaCpp:
+		return &Decision{provider: newLlamaCpp(cfg), model: cfg.Model}, nil
 	default:
 		return nil, ErrUnsupportedProvider
 	}
