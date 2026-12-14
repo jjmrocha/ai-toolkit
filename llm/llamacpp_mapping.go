@@ -135,3 +135,16 @@ func fromLlamaCppToAssistantMessage(stream *llamaCppStream) (*AssistantMessage, 
 
 	return &result, nil
 }
+
+func fromLlamaCppToModelInfo(resp llamaCppPropsResponse, model string) (*ModelInfo, error) {
+	contextSize := resp.DefaultGenerationSettings.ContextSize
+	if contextSize == 0 {
+		return nil, fmt.Errorf("llamacpp: %w: %q", ErrMissingContextLength, model)
+	}
+
+	return &ModelInfo{
+		Provider:    ProviderLlamaCpp,
+		Name:        model,
+		ContextSize: contextSize,
+	}, nil
+}

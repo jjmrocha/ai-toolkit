@@ -309,6 +309,97 @@ func TestLlamaCppChat(t *testing.T) {
 	}
 }
 
+func TestLlamaCppModelInfo(t *testing.T) {
+	t.Run("asks the server for the properties of the model, with the API key", func(t *testing.T) {
+		// given
+		var (
+			gotMethod string
+			gotPath   string
+			gotModel  string
+			gotAuth   string
+		)
+		l := newTestLlamaCpp(t, Config{APIKey: "sk-test"}, func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			gotModel = r.URL.Query().Get("model")
+			gotAuth = r.Header.Get("Authorization")
+			writeJSON(t, w, `{"default_generation_settings":{"n_ctx":65536}}`)
+		})
+		// when
+		_, err := l.modelInfo(t.Context(), "ggml-org/LFM3-Omni-2B-GGUF:Q8_0")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, http.MethodGet, gotMethod)
+		assert.Equal(t, "/props", gotPath)
+		assert.Equal(t, "ggml-org/LFM3-Omni-2B-GGUF:Q8_0", gotModel)
+		assert.Equal(t, "Bearer sk-test", gotAuth)
+	})
+
+	t.Run("returns the model's name and the context size the server uses", func(t *testing.T) {
+		// given
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(t, w, `{"default_generation_settings":{"n_ctx":65536},"total_slots":4}`)
+		})
+		expected := &ModelInfo{Provider: ProviderLlamaCpp, Name: "lfm3-omni-2b", ContextSize: 65536}
+		// when
+		result, err := l.modelInfo(t.Context(), "lfm3-omni-2b")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
+
+	sentinelCases := []struct {
+		name     string
+		status   int
+		body     string
+		expected error
+	}{
+		{
+			name:     "returns ErrModelNotFound for a model the server does not have",
+			status:   http.StatusBadRequest,
+			body:     `{"error":{"code":400,"message":"model 'lfm3-omni-2b' not found","type":"invalid_request_error"}}`,
+			expected: ErrModelNotFound,
+		},
+		{
+			name:     "returns ErrMissingContextLength when the server reports no context size",
+			status:   http.StatusOK,
+			body:     `{"default_generation_settings":{}}`,
+			expected: ErrMissingContextLength,
+		},
+	}
+
+	for _, tc := range sentinelCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				writeJSON(t, w, tc.body)
+			})
+			// when
+			result, err := l.modelInfo(t.Context(), "lfm3-omni-2b")
+			// then
+			assert.Nil(t, result)
+			assert.ErrorIs(t, err, tc.expected)
+			assert.ErrorContains(t, err, "lfm3-omni-2b")
+		})
+	}
+
+	t.Run("returns the server's message when the model exists but is not loaded", func(t *testing.T) {
+		// given
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(t, w, `{"error":{"code":400,"message":"model is not loaded","type":"invalid_request_error"}}`)
+		})
+		// when
+		result, err := l.modelInfo(t.Context(), "lfm3-omni-2b")
+		// then
+		assert.Nil(t, result)
+		assert.NotErrorIs(t, err, ErrModelNotFound)
+		assert.ErrorContains(t, err, "model is not loaded")
+	})
+}
+
 func newTestLlamaCpp(t testing.TB, cfg Config, handler http.HandlerFunc) *llamaCpp {
 	t.Helper()
 	server := httptest.NewServer(handler)

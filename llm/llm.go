@@ -86,6 +86,10 @@ func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage,
 // empty id, the provider's error, such as [ErrModelNotFound] or
 // [ErrMissingContextLength], which names the model, or ctx's error when ctx ends
 // first. Errors are not kept, so a later call asks again.
+//
+// On [ProviderLlamaCpp] the request makes the server load the model, which can
+// take a while. A server started with one fixed model ignores the id and returns
+// the details of that model.
 func (l *LLM) ModelInfo(ctx context.Context, model string) (ModelInfo, error) {
 	if model == "" {
 		return ModelInfo{}, ErrMissingModel

@@ -33,7 +33,8 @@ type ModelInfo struct {
 	// ContextSize is the model's context window, in tokens. For [ProviderOllama]
 	// it is the window the server uses for the model, when the server reports it,
 	// as it does for a model with num_ctx. Otherwise it is the model's maximum,
-	// and the server may use less.
+	// and the server may use less. For [ProviderLlamaCpp] it is always the window
+	// the server uses.
 	ContextSize int
 	// Capabilities lists the features the model supports.
 	Capabilities Capabilities

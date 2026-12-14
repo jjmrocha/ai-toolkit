@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/go-resty/resty/v2"
@@ -13,8 +14,9 @@ import (
 )
 
 const (
-	llamaCppBaseURL      = "http://localhost:9931"
-	llamaCppChatEndpoint = "/v1/chat/completions"
+	llamaCppBaseURL       = "http://localhost:9931"
+	llamaCppChatEndpoint  = "/v1/chat/completions"
+	llamaCppPropsEndpoint = "/props"
 )
 
 type llamaCpp struct {
@@ -161,6 +163,28 @@ func mergeLlamaCppToolCalls(toolCalls []llamaCppToolCall, fragments []llamaCppSt
 	return toolCalls, nil
 }
 
-func (l *llamaCpp) modelInfo(_ context.Context, _ string) (*ModelInfo, error) {
-	return nil, errors.New("llamacpp: model info is not supported yet")
+func (l *llamaCpp) modelInfo(ctx context.Context, model string) (*ModelInfo, error) {
+	var apiResp llamaCppPropsResponse
+	resp, err := l.client.R().
+		SetContext(ctx).
+		SetQueryParam("model", model).
+		SetResult(&apiResp).
+		Get(llamaCppPropsEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("llamacpp: sending request: %w", err)
+	}
+
+	if isLlamaCppModelNotFound(resp) {
+		return nil, fmt.Errorf("llamacpp: %w: %q", ErrModelNotFound, model)
+	}
+
+	if resp.IsError() {
+		return nil, fmt.Errorf("llamacpp: unexpected status %d: %s", resp.StatusCode(), resp.String())
+	}
+
+	return fromLlamaCppToModelInfo(apiResp, model)
+}
+
+func isLlamaCppModelNotFound(resp *resty.Response) bool {
+	return resp.StatusCode() == http.StatusBadRequest && strings.Contains(resp.String(), "not found")
 }

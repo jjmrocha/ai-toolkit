@@ -79,3 +79,11 @@ type llamaCppPromptTokensDetails struct {
 type llamaCppError struct {
 	Message string `json:"message"`
 }
+
+type llamaCppPropsResponse struct {
+	DefaultGenerationSettings llamaCppGenerationSettings `json:"default_generation_settings"`
+}
+
+type llamaCppGenerationSettings struct {
+	ContextSize int `json:"n_ctx"`
+}
