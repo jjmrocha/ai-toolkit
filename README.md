@@ -4,8 +4,8 @@
 ![Go](https://img.shields.io/badge/go-1.27.5%2B-00ADD8?logo=go)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Go packages for LLM applications: a chat client for OpenRouter, Ollama and
-Anthropic, typed tools, MCP servers, skills, and an agent loop that uses them
+Go packages for LLM applications: a chat client for OpenRouter, Ollama, Anthropic
+and llama.cpp, typed tools, MCP servers, skills, and an agent loop that uses them
 all.
 
 I built this toolkit for my own projects, and it follows my own preferences.
@@ -92,7 +92,7 @@ func run(ctx context.Context) error {
 
 | Package | What it does |
 | --- | --- |
-| [`llm`](#llm) | One chat API for OpenRouter, Ollama and Anthropic |
+| [`llm`](#llm) | One chat API for OpenRouter, Ollama, Anthropic and llama.cpp |
 | [`decision`](#decision) | Yes/no, choice and score questions, answered with probabilities |
 | [`tools`](#tools) | A schema builder, typed argument access, and one place to approve every tool call |
 | [`mcp`](#mcp) | Starts a stdio MCP server and adds its tools to your own |
@@ -138,7 +138,8 @@ fmt.Println(reply.Content)
 
 Each request names its own model and effort, so one client serves every model of
 a provider. To use a different provider, change `Provider` in the config and
-`Model` in the request. Ollama needs no API key.
+`Model` in the request. Ollama needs no API key, and llama.cpp needs one only if
+you started the server with one.
 
 `Effort` sets how much the model reasons, from `EffortOff` to `EffortMax`, and
 each provider gets its equivalent setting. Some models reject some efforts. To
@@ -152,6 +153,10 @@ images.
 
 With Ollama, set `num_ctx` on the model. Without it, the server may use a smaller
 context window than the one `ModelInfo` reports.
+
+With llama.cpp, start the server yourself. The client looks for it at
+`http://localhost:9931`, unless you set `BaseURL`. `ModelInfo` makes the server
+load the model, so the first call can take a while.
 
 ### `decision`
 
@@ -200,7 +205,9 @@ them in parallel.
 On OpenRouter, the default model list leaves decision models out. To find them,
 send `GET https://openrouter.ai/api/v1/models?output_modalities=decisions`. For a
 local model, set `Provider` to `decision.ProviderOllama` and use a model such as
-`nimble`. This needs Ollama 0.35 or later.
+`nimble`. This needs Ollama 0.35 or later. On a llama.cpp server, set `Provider`
+to `decision.ProviderLlamaCpp` and use a decision model such as
+`ggml-org/Kev-4B-GGUF:Q4_K_M`.
 
 ### `tools`
 
