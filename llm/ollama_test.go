@@ -270,7 +270,7 @@ func TestOllamaModelInfo(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "/api/show", gotPath)
-		assert.Equal(t, &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}, result)
+		assert.Equal(t, &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192, Capabilities: Capabilities{Efforts: []Effort{EffortOff}}}, result)
 
 		var sent ollamaShowRequest
 		require.NoError(t, json.Unmarshal(gotBody, &sent))
@@ -279,7 +279,7 @@ func TestOllamaModelInfo(t *testing.T) {
 
 	t.Run("decodes the capabilities list", func(t *testing.T) {
 		// given
-		expected := Capabilities{Tools: true, Reasoning: true, Images: true}
+		expected := Capabilities{Tools: true, Efforts: []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}, Images: true}
 		o := newTestOllama(t, func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(t, w, `{"model_info":{"general.architecture":"llama","llama.context_length":8192},"capabilities":["completion","tools","thinking","vision"]}`)
 		})

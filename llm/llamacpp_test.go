@@ -30,11 +30,13 @@ func TestLlamaCppChat(t *testing.T) {
 		name         string
 		maxTokens    int
 		effort       Effort
+		props        string
 		expectedBody map[string]any
 	}{
 		{
 			name:   "asks for a streamed reply with token usage, no reasoning and no token limit",
 			effort: EffortOff,
+			props:  "{}",
 			expectedBody: map[string]any{
 				"model": "lfm3-omni-2b",
 				"messages": []any{
@@ -47,9 +49,10 @@ func TestLlamaCppChat(t *testing.T) {
 			},
 		},
 		{
-			name:      "sends the token limit and the effort when they are set",
+			name:      "sends the token limit and the template's middle level for medium effort",
 			maxTokens: 256,
 			effort:    EffortMedium,
+			props:     `{"chat_template_caps":{"reasoning_effort_levels":["low","high","xhigh"],"reasoning_effort_rejected":["minimal","medium"]}}`,
 			expectedBody: map[string]any{
 				"model": "lfm3-omni-2b",
 				"messages": []any{
@@ -57,9 +60,23 @@ func TestLlamaCppChat(t *testing.T) {
 					map[string]any{"role": "user", "content": "What is the capital of Portugal?"},
 				},
 				"max_tokens":       float64(256),
-				"reasoning_effort": "medium",
+				"reasoning_effort": "high",
 				"stream":           true,
 				"stream_options":   map[string]any{"include_usage": true},
+			},
+		},
+		{
+			name:   "sends no reasoning effort when the template has no levels",
+			effort: EffortMax,
+			props:  `{"chat_template":"{%- if enable_thinking -%}<think>{%- endif -%}"}`,
+			expectedBody: map[string]any{
+				"model": "lfm3-omni-2b",
+				"messages": []any{
+					map[string]any{"role": "system", "content": "You are concise."},
+					map[string]any{"role": "user", "content": "What is the capital of Portugal?"},
+				},
+				"stream":         true,
+				"stream_options": map[string]any{"include_usage": true},
 			},
 		},
 	}
@@ -72,7 +89,7 @@ func TestLlamaCppChat(t *testing.T) {
 				gotPath   string
 				gotBody   []byte
 			)
-			l := newTestLlamaCpp(t, Config{MaxTokens: tc.maxTokens}, func(w http.ResponseWriter, r *http.Request) {
+			l := newTestLlamaCppChat(t, Config{MaxTokens: tc.maxTokens}, tc.props, func(w http.ResponseWriter, r *http.Request) {
 				gotMethod = r.Method
 				gotPath = r.URL.Path
 				gotBody, _ = io.ReadAll(r.Body)
@@ -104,7 +121,7 @@ func TestLlamaCppChat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given
 			gotAuth := "not called"
-			l := newTestLlamaCpp(t, Config{APIKey: tc.apiKey}, func(w http.ResponseWriter, r *http.Request) {
+			l := newTestLlamaCppChat(t, Config{APIKey: tc.apiKey}, "{}", func(w http.ResponseWriter, r *http.Request) {
 				gotAuth = r.Header.Get("Authorization")
 				writeSSE(t, w, `[DONE]`)
 			})
@@ -118,7 +135,7 @@ func TestLlamaCppChat(t *testing.T) {
 
 	t.Run("joins the streamed text and takes the stop reason and usage from the stream", func(t *testing.T) {
 		// given
-		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+		l := newTestLlamaCppChat(t, Config{}, "{}", func(w http.ResponseWriter, _ *http.Request) {
 			writeSSE(t, w,
 				`{"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}`,
 				`{"choices":[{"finish_reason":null,"index":0,"delta":{"content":"Lis"}}]}`,
@@ -147,7 +164,7 @@ func TestLlamaCppChat(t *testing.T) {
 
 	t.Run("leaves the reasoning text out of the reply", func(t *testing.T) {
 		// given
-		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+		l := newTestLlamaCppChat(t, Config{}, "{}", func(w http.ResponseWriter, _ *http.Request) {
 			writeSSE(t, w,
 				`{"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":"The user asks about Portugal."}}]}`,
 				`{"choices":[{"finish_reason":"stop","index":0,"delta":{"content":"Lisbon."}}]}`,
@@ -164,7 +181,7 @@ func TestLlamaCppChat(t *testing.T) {
 	t.Run("sends the tools, the earlier calls and their results, even an empty result", func(t *testing.T) {
 		// given
 		var gotBody []byte
-		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, r *http.Request) {
+		l := newTestLlamaCppChat(t, Config{}, "{}", func(w http.ResponseWriter, r *http.Request) {
 			gotBody, _ = io.ReadAll(r.Body)
 			writeSSE(t, w, `[DONE]`)
 		})
@@ -212,7 +229,7 @@ func TestLlamaCppChat(t *testing.T) {
 
 	t.Run("joins tool calls from their pieces by index", func(t *testing.T) {
 		// given
-		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+		l := newTestLlamaCppChat(t, Config{}, "{}", func(w http.ResponseWriter, _ *http.Request) {
 			writeSSE(t, w,
 				`{"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}`,
 				`{"choices":[{"finish_reason":null,"index":0,"delta":{"tool_calls":[{"index":0,"id":"zDR3ozug","type":"function","function":{"name":"get_weather","arguments":"{"}}]}}]}`,
@@ -238,7 +255,7 @@ func TestLlamaCppChat(t *testing.T) {
 
 	t.Run("returns the server's message on an error status", func(t *testing.T) {
 		// given
-		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+		l := newTestLlamaCppChat(t, Config{}, "{}", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			writeJSON(t, w, `{"error":{"code":400,"message":"model 'lfm3-omni-2b' not found","type":"invalid_request_error"}}`)
 		})
@@ -249,6 +266,25 @@ func TestLlamaCppChat(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "llamacpp: unexpected status 400")
 		assert.Contains(t, err.Error(), "model 'lfm3-omni-2b' not found")
+	})
+
+	t.Run("returns ErrModelNotFound without sending the chat when the model's properties are missing", func(t *testing.T) {
+		// given
+		chatSent := false
+		l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/props" {
+				chatSent = true
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(t, w, `{"error":{"code":400,"message":"model 'lfm3-omni-2b' not found","type":"invalid_request_error"}}`)
+		})
+		// when
+		result, err := l.chat(t.Context(), "lfm3-omni-2b", EffortMedium, messages, nil)
+		// then
+		assert.Nil(t, result)
+		require.ErrorIs(t, err, ErrModelNotFound)
+		assert.False(t, chatSent)
 	})
 
 	streamErrorCases := []struct {
@@ -296,7 +332,7 @@ func TestLlamaCppChat(t *testing.T) {
 	for _, tc := range streamErrorCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given
-			l := newTestLlamaCpp(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+			l := newTestLlamaCppChat(t, Config{}, "{}", func(w http.ResponseWriter, _ *http.Request) {
 				writeSSE(t, w, tc.events...)
 			})
 			// when
@@ -350,7 +386,7 @@ func TestLlamaCppModelInfo(t *testing.T) {
 			Provider:     ProviderLlamaCpp,
 			Name:         "lfm3-omni-2b",
 			ContextSize:  65536,
-			Capabilities: Capabilities{Tools: true, Reasoning: true, ReasoningRequired: true, Images: true},
+			Capabilities: Capabilities{Tools: true, Efforts: []Effort{EffortLow, EffortMedium, EffortMax}, Images: true},
 		}
 		// when
 		result, err := l.modelInfo(t.Context(), "lfm3-omni-2b")
@@ -419,4 +455,15 @@ func newTestLlamaCpp(t testing.TB, cfg Config, handler http.HandlerFunc) *llamaC
 	cfg.BaseURL = server.URL
 
 	return newLlamaCpp(cfg)
+}
+
+func newTestLlamaCppChat(t testing.TB, cfg Config, props string, handler http.HandlerFunc) *llamaCpp {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /props", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, props)
+	})
+	mux.HandleFunc("POST /v1/chat/completions", handler)
+
+	return newTestLlamaCpp(t, cfg, mux.ServeHTTP)
 }

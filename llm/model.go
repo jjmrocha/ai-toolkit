@@ -45,27 +45,13 @@ type ModelInfo struct {
 type Capabilities struct {
 	// Tools is true when the model can call the tools passed to [LLM.Chat].
 	Tools bool
-	// Reasoning is true when the model can think before it answers.
-	Reasoning bool
-	// ReasoningRequired is true when [EffortOff] cannot stop the model from
-	// reasoning. [ProviderOpenRouter] then rejects EffortOff, [ProviderLlamaCpp]
-	// uses the model's default level, and the other providers use their lowest
-	// level. It is always true for [ProviderAnthropic].
-	ReasoningRequired bool
+	// Efforts lists the efforts the model accepts, from the least reasoning to
+	// the most. It is never empty: a model that cannot reason has only
+	// [EffortOff], and a model that cannot stop reasoning has no EffortOff, as on
+	// [ProviderAnthropic]. On [ProviderLlamaCpp] it follows the levels the
+	// model's chat template offers, so a template with fewer than three levels
+	// lists fewer efforts.
+	Efforts []Effort
 	// Images is true when the model accepts images as input.
 	Images bool
-}
-
-// Efforts returns the efforts the model accepts, from the least reasoning to the
-// most. A model with ReasoningRequired has no [EffortOff], and a model without
-// Reasoning has only EffortOff. It is never empty.
-func (c Capabilities) Efforts() []Effort {
-	switch {
-	case c.ReasoningRequired:
-		return []Effort{EffortLow, EffortMedium, EffortMax}
-	case c.Reasoning:
-		return []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}
-	default:
-		return []Effort{EffortOff}
-	}
 }

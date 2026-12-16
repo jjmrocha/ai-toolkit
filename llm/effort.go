@@ -8,12 +8,12 @@ type Effort string
 
 const (
 	// EffortOff asks for as little reasoning as the provider allows. OpenRouter and
-	// Ollama turn reasoning off. For a model with [Capabilities.ReasoningRequired],
-	// OpenRouter rejects it and Ollama uses the model's lowest level. llama.cpp asks
-	// the model not to reason, but some models still do, and a model with no off
-	// level uses its default, which can be more than [EffortLow]. Anthropic has no
-	// off switch that is safe with tool calls, so it gets its lowest level, as with
-	// EffortLow.
+	// Ollama turn reasoning off. For a model whose [Capabilities.Efforts] has no
+	// EffortOff, OpenRouter rejects it and Ollama uses the model's lowest level.
+	// llama.cpp asks the model not to reason, but some models still do, and a
+	// model with no off level uses its default, which can be more than
+	// [EffortLow]. Anthropic has no off switch that is safe with tool calls, so it
+	// gets its lowest level, as with EffortLow.
 	EffortOff Effort = "off"
 	// EffortLow requests a small amount of reasoning.
 	EffortLow Effort = "low"
@@ -44,4 +44,15 @@ var effortLevels = map[Effort]string{
 
 func (e Effort) reasoningLevel() string {
 	return effortLevels[e]
+}
+
+func reasoningEfforts(reasoning, required bool) []Effort {
+	switch {
+	case required:
+		return []Effort{EffortLow, EffortMedium, EffortMax}
+	case reasoning:
+		return []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}
+	default:
+		return []Effort{EffortOff}
+	}
 }

@@ -201,7 +201,7 @@ func TestLLMModelInfo(t *testing.T) {
 
 	t.Run("reads the info from a real provider response", func(t *testing.T) {
 		// given
-		expected := ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}
+		expected := ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192, Capabilities: Capabilities{Efforts: []Effort{EffortOff}}}
 		url := newModelInfoServer(t, `{"model_info":{"general.architecture":"llama","llama.context_length":8192}}`)
 		llm, err := New(Config{Provider: ProviderOllama, BaseURL: url})
 		require.NoError(t, err)
@@ -257,6 +257,24 @@ func TestLLMModelInfo(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, expected, result)
 		assert.Equal(t, int32(1), calls.Load())
+	})
+
+	t.Run("keeps the cached efforts when a caller changes the returned ones", func(t *testing.T) {
+		// given
+		llm := mustNewLLM(t, fakeProvider{
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				return &ModelInfo{Name: model, ContextSize: 1000, Capabilities: Capabilities{Efforts: []Effort{EffortOff, EffortMax}}}, nil
+			},
+		})
+		first, err := llm.ModelInfo(t.Context(), "m1")
+		require.NoError(t, err)
+		first.Capabilities.Efforts[0] = EffortLow
+		expected := []Effort{EffortOff, EffortMax}
+		// when
+		result, err := llm.ModelInfo(t.Context(), "m1")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result.Capabilities.Efforts)
 	})
 
 	t.Run("asks the provider again after a failed lookup", func(t *testing.T) {

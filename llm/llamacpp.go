@@ -46,12 +46,17 @@ func (l *llamaCpp) chat(ctx context.Context, model string, effort Effort, messag
 		return nil, err
 	}
 
+	props, err := l.props(ctx, model)
+	if err != nil {
+		return nil, err
+	}
+
 	request := llamaCppChatRequest{
 		Model:           model,
 		Messages:        convertedMessages,
 		Tools:           toLlamaCppTools(tools),
 		MaxTokens:       l.maxTokens,
-		ReasoningEffort: toLlamaCppReasoningEffort(effort),
+		ReasoningEffort: toLlamaCppReasoningEffort(effort, props.ChatTemplateCaps.ReasoningEffortLevels),
 		Stream:          true,
 		StreamOptions:   llamaCppStreamOptions{IncludeUsage: true},
 	}
@@ -164,6 +169,15 @@ func mergeLlamaCppToolCalls(toolCalls []llamaCppToolCall, fragments []llamaCppSt
 }
 
 func (l *llamaCpp) modelInfo(ctx context.Context, model string) (*ModelInfo, error) {
+	props, err := l.props(ctx, model)
+	if err != nil {
+		return nil, err
+	}
+
+	return fromLlamaCppToModelInfo(*props, model)
+}
+
+func (l *llamaCpp) props(ctx context.Context, model string) (*llamaCppPropsResponse, error) {
 	var apiResp llamaCppPropsResponse
 	resp, err := l.client.R().
 		SetContext(ctx).
@@ -182,7 +196,7 @@ func (l *llamaCpp) modelInfo(ctx context.Context, model string) (*ModelInfo, err
 		return nil, fmt.Errorf("llamacpp: unexpected status %d: %s", resp.StatusCode(), resp.String())
 	}
 
-	return fromLlamaCppToModelInfo(apiResp, model)
+	return &apiResp, nil
 }
 
 func isLlamaCppModelNotFound(resp *resty.Response) bool {

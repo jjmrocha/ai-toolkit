@@ -95,20 +95,37 @@ func TestToLlamaCppTools(t *testing.T) {
 }
 
 func TestToLlamaCppReasoningEffort(t *testing.T) {
+	qwenLevels := []string{"low", "high", "xhigh"}
 	cases := []struct {
+		name     string
 		effort   Effort
+		levels   []string
 		expected string
 	}{
-		{effort: EffortOff, expected: "none"},
-		{effort: EffortLow, expected: "low"},
-		{effort: EffortMedium, expected: "medium"},
-		{effort: EffortMax, expected: "high"},
+		{name: "sends none for off", effort: EffortOff, levels: qwenLevels, expected: "none"},
+		{name: "sends the lowest level for low", effort: EffortLow, levels: qwenLevels, expected: "low"},
+		{name: "sends the middle level for medium", effort: EffortMedium, levels: qwenLevels, expected: "high"},
+		{name: "sends the highest level for max", effort: EffortMax, levels: qwenLevels, expected: "xhigh"},
+		{
+			name:     "skips the none level when choosing by position",
+			effort:   EffortLow,
+			levels:   []string{"none", "minimal", "low", "medium", "high", "max"},
+			expected: "minimal",
+		},
+		{
+			name:     "takes the lower middle level for medium when the count is even",
+			effort:   EffortMedium,
+			levels:   []string{"none", "low", "medium", "high", "xhigh"},
+			expected: "medium",
+		},
+		{name: "sends the lowest of two levels for medium", effort: EffortMedium, levels: []string{"low", "high"}, expected: "low"},
+		{name: "sends no level when the template has none", effort: EffortMax, levels: nil, expected: ""},
 	}
 
 	for _, tc := range cases {
-		t.Run(string(tc.effort), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			// when
-			result := toLlamaCppReasoningEffort(tc.effort)
+			result := toLlamaCppReasoningEffort(tc.effort, tc.levels)
 			// then
 			assert.Equal(t, tc.expected, result)
 		})
@@ -122,16 +139,16 @@ func TestFromLlamaCppToModelInfo(t *testing.T) {
 		expected Capabilities
 	}{
 		{
-			name: "reports reasoning that can be turned off for a template with a switch and no levels",
+			name: "lists off and max for a template with a switch and no levels",
 			resp: llamaCppPropsResponse{
 				ChatTemplate:     "{%- set enable_thinking = enable_thinking | default(false) -%}",
 				ChatTemplateCaps: llamaCppChatTemplateCaps{SupportsTools: true},
 				Modalities:       llamaCppModalities{Vision: true},
 			},
-			expected: Capabilities{Tools: true, Reasoning: true, Images: true},
+			expected: Capabilities{Tools: true, Efforts: []Effort{EffortOff, EffortMax}, Images: true},
 		},
 		{
-			name: "reports reasoning that can be turned off for a template with a none level",
+			name: "lists every effort for a template with a none level and three or more other levels",
 			resp: llamaCppPropsResponse{
 				ChatTemplate: "{{- 'Thinking effort level: ' ~ effort_map[reasoning_effort] -}}",
 				ChatTemplateCaps: llamaCppChatTemplateCaps{
@@ -139,28 +156,44 @@ func TestFromLlamaCppToModelInfo(t *testing.T) {
 					ReasoningEffortLevels: []string{"none", "minimal", "low", "medium", "high", "max"},
 				},
 			},
-			expected: Capabilities{Tools: true, Reasoning: true},
+			expected: Capabilities{Tools: true, Efforts: []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}},
 		},
 		{
-			name: "reports required reasoning for a template with levels, no none level and no switch",
+			name: "lists no off for a template with levels, no none level and no switch",
 			resp: llamaCppPropsResponse{
 				ChatTemplate:     "{{- 'Reasoning: ' + reasoning_effort -}}",
 				ChatTemplateCaps: llamaCppChatTemplateCaps{ReasoningEffortLevels: []string{"low", "medium", "high"}},
 			},
-			expected: Capabilities{Reasoning: true, ReasoningRequired: true},
+			expected: Capabilities{Efforts: []Effort{EffortLow, EffortMedium, EffortMax}},
 		},
 		{
-			name: "reports reasoning that can be turned off when the switch comes with levels",
+			name: "lists off, low and max for a template with a switch and two levels",
 			resp: llamaCppPropsResponse{
 				ChatTemplate:     "{%- if enable_thinking -%}{{- reasoning_effort -}}{%- endif -%}",
 				ChatTemplateCaps: llamaCppChatTemplateCaps{ReasoningEffortLevels: []string{"low", "high"}},
 			},
-			expected: Capabilities{Reasoning: true},
+			expected: Capabilities{Efforts: []Effort{EffortOff, EffortLow, EffortMax}},
 		},
 		{
-			name:     "reports no capabilities when the server lists none",
+			name: "lists only max for a template with one level, no none level and no switch",
+			resp: llamaCppPropsResponse{
+				ChatTemplate:     "{{- 'Reasoning: ' + reasoning_effort -}}",
+				ChatTemplateCaps: llamaCppChatTemplateCaps{ReasoningEffortLevels: []string{"high"}},
+			},
+			expected: Capabilities{Efforts: []Effort{EffortMax}},
+		},
+		{
+			name: "lists off and max for a template whose only level is none",
+			resp: llamaCppPropsResponse{
+				ChatTemplate:     "{%- if reasoning_effort != 'none' -%}<think>{%- endif -%}",
+				ChatTemplateCaps: llamaCppChatTemplateCaps{ReasoningEffortLevels: []string{"none"}},
+			},
+			expected: Capabilities{Efforts: []Effort{EffortOff, EffortMax}},
+		},
+		{
+			name:     "lists only off when the template has no levels and no switch",
 			resp:     llamaCppPropsResponse{ChatTemplate: "{{- messages[0].content -}}"},
-			expected: Capabilities{},
+			expected: Capabilities{Efforts: []Effort{EffortOff}},
 		},
 	}
 

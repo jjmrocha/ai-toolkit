@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
@@ -256,12 +257,12 @@ func TestFromORToModelInfo(t *testing.T) {
 		result, err := fromORToModelInfo(models, "openai/gpt-4o")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, &ModelInfo{Provider: ProviderOpenRouter, Name: "openai/gpt-4o", ContextSize: 128000}, result)
+		assert.Equal(t, &ModelInfo{Provider: ProviderOpenRouter, Name: "openai/gpt-4o", ContextSize: 128000, Capabilities: Capabilities{Efforts: []Effort{EffortOff}}}, result)
 	})
 
 	t.Run("maps tools, reasoning and image input", func(t *testing.T) {
 		// given
-		expected := Capabilities{Tools: true, Reasoning: true, Images: true}
+		expected := Capabilities{Tools: true, Efforts: []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}, Images: true}
 		capable := []orModel{{
 			ID:                  "moonshotai/kimi-k3",
 			ContextLength:       1048576,
@@ -284,14 +285,14 @@ func TestFromORToModelInfo(t *testing.T) {
 				result, err := fromORToModelInfo(listed, "thinkingmachines/inkling-2-small")
 				// then
 				require.NoError(t, err)
-				assert.Equal(t, expected, result.Capabilities.ReasoningRequired)
+				assert.Equal(t, expected, !slices.Contains(result.Capabilities.Efforts, EffortOff))
 			})
 		}
 	})
 
 	t.Run("reports no capabilities when the model lists none", func(t *testing.T) {
 		// given
-		expected := Capabilities{}
+		expected := Capabilities{Efforts: []Effort{EffortOff}}
 		plain := []orModel{{
 			ID:                  "some/text-model",
 			ContextLength:       8192,

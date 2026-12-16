@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -188,7 +189,7 @@ func TestFromOllamaToModelInfo(t *testing.T) {
 		result, err := fromOllamaToModelInfo(resp, "llama3.2")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192}, result)
+		assert.Equal(t, &ModelInfo{Provider: ProviderOllama, Name: "llama3.2", ContextSize: 8192, Capabilities: Capabilities{Efforts: []Effort{EffortOff}}}, result)
 	})
 
 	t.Run("reports the window Ollama serves the model with", func(t *testing.T) {
@@ -242,14 +243,14 @@ func TestFromOllamaToModelInfo(t *testing.T) {
 				result, err := fromOllamaToModelInfo(resp, "gpt-oss")
 				// then
 				require.NoError(t, err)
-				assert.Equal(t, tc.expected, result.Capabilities.ReasoningRequired)
+				assert.Equal(t, tc.expected, !slices.Contains(result.Capabilities.Efforts, EffortOff))
 			})
 		}
 	})
 
 	t.Run("maps the tools, thinking and vision capabilities", func(t *testing.T) {
 		// given
-		expected := Capabilities{Tools: true, Reasoning: true, Images: true}
+		expected := Capabilities{Tools: true, Efforts: []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}, Images: true}
 		resp := ollamaShowResponse{
 			ModelInfo: map[string]any{
 				"general.architecture":  "qwen35",

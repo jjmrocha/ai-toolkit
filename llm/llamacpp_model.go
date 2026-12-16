@@ -5,7 +5,7 @@ type llamaCppChatRequest struct {
 	Messages        []llamaCppMessage     `json:"messages"`
 	Tools           []llamaCppTool        `json:"tools,omitempty"`
 	MaxTokens       int                   `json:"max_tokens,omitempty"`
-	ReasoningEffort string                `json:"reasoning_effort"`
+	ReasoningEffort string                `json:"reasoning_effort,omitempty"`
 	Stream          bool                  `json:"stream"`
 	StreamOptions   llamaCppStreamOptions `json:"stream_options"`
 }

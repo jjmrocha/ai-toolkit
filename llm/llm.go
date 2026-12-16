@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jjmrocha/go-algo/cache"
 )
@@ -60,6 +61,10 @@ func newLLM(provider llmProvider) (*LLM, error) {
 // Chat retries a request up to 5 times when the provider limits the rate or
 // answers with a server error. It fails when a reply takes more than 5 minutes to start, or
 // stops sending data for 5 minutes. Use ctx to set a shorter limit.
+//
+// On [ProviderLlamaCpp] each call first asks the server for the model's
+// details, to choose the reasoning level that matches the effort, so it can
+// return the same errors as [LLM.ModelInfo].
 func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage, error) {
 	if request.Model == "" {
 		return nil, ErrMissingModel
@@ -95,5 +100,12 @@ func (l *LLM) ModelInfo(ctx context.Context, model string) (ModelInfo, error) {
 		return ModelInfo{}, ErrMissingModel
 	}
 
-	return l.modelInfo.GetWithContext(ctx, model)
+	info, err := l.modelInfo.GetWithContext(ctx, model)
+	if err != nil {
+		return ModelInfo{}, err
+	}
+
+	info.Capabilities.Efforts = slices.Clone(info.Capabilities.Efforts)
+
+	return info, nil
 }

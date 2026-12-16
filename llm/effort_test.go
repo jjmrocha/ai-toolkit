@@ -37,3 +37,26 @@ func TestEffortNormalize(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidEffort)
 	})
 }
+
+func TestReasoningEfforts(t *testing.T) {
+	cases := []struct {
+		name      string
+		reasoning bool
+		required  bool
+		expected  []Effort
+	}{
+		{name: "a model that cannot reason has only off", expected: []Effort{EffortOff}},
+		{name: "a model that can reason has every effort", reasoning: true, expected: []Effort{EffortOff, EffortLow, EffortMedium, EffortMax}},
+		{name: "a model that must reason has no off", reasoning: true, required: true, expected: []Effort{EffortLow, EffortMedium, EffortMax}},
+		{name: "required reasoning wins when reasoning is not reported", required: true, expected: []Effort{EffortLow, EffortMedium, EffortMax}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// when
+			result := reasoningEfforts(tc.reasoning, tc.required)
+			// then
+			assert.Equal(t, tc.expected, result)
+		})
+	}
+}

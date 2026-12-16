@@ -102,12 +102,48 @@ func toLlamaCppTools(tools []Tool) []llamaCppTool {
 	})
 }
 
-func toLlamaCppReasoningEffort(e Effort) string {
+func toLlamaCppReasoningEffort(e Effort, templateLevels []string) string {
 	if e == EffortOff {
 		return llamaCppEffortNone
 	}
 
-	return e.reasoningLevel()
+	levels := llamaCppReasoningLevels(templateLevels)
+	switch {
+	case len(levels) == 0:
+		return ""
+	case e == EffortLow:
+		return levels[0]
+	case e == EffortMedium:
+		return levels[(len(levels)-1)/2]
+	default:
+		return levels[len(levels)-1]
+	}
+}
+
+func toLlamaCppEfforts(templateLevels []string, hasSwitch bool) []Effort {
+	if len(templateLevels) == 0 && !hasSwitch {
+		return []Effort{EffortOff}
+	}
+
+	var efforts []Effort
+	if hasSwitch || slices.Contains(templateLevels, llamaCppEffortNone) {
+		efforts = append(efforts, EffortOff)
+	}
+
+	switch len(llamaCppReasoningLevels(templateLevels)) {
+	case 0, 1:
+		return append(efforts, EffortMax)
+	case 2:
+		return append(efforts, EffortLow, EffortMax)
+	default:
+		return append(efforts, EffortLow, EffortMedium, EffortMax)
+	}
+}
+
+func llamaCppReasoningLevels(templateLevels []string) []string {
+	return fn.Filter(templateLevels, func(level string) bool {
+		return level != llamaCppEffortNone
+	})
 }
 
 func fromLlamaCppToAssistantMessage(stream *llamaCppStream) (*AssistantMessage, error) {
@@ -149,8 +185,6 @@ func fromLlamaCppToModelInfo(resp llamaCppPropsResponse, model string) (*ModelIn
 		return nil, fmt.Errorf("llamacpp: %w: %q", ErrMissingContextLength, model)
 	}
 
-	levels := resp.ChatTemplateCaps.ReasoningEffortLevels
-	hasLevels := len(levels) > 0
 	hasSwitch := strings.Contains(resp.ChatTemplate, llamaCppReasoningSwitch)
 
 	return &ModelInfo{
@@ -158,10 +192,9 @@ func fromLlamaCppToModelInfo(resp llamaCppPropsResponse, model string) (*ModelIn
 		Name:        model,
 		ContextSize: contextSize,
 		Capabilities: Capabilities{
-			Tools:             resp.ChatTemplateCaps.SupportsTools,
-			Reasoning:         hasLevels || hasSwitch,
-			ReasoningRequired: hasLevels && !hasSwitch && !slices.Contains(levels, llamaCppEffortNone),
-			Images:            resp.Modalities.Vision,
+			Tools:   resp.ChatTemplateCaps.SupportsTools,
+			Efforts: toLlamaCppEfforts(resp.ChatTemplateCaps.ReasoningEffortLevels, hasSwitch),
+			Images:  resp.Modalities.Vision,
 		},
 	}, nil
 }
