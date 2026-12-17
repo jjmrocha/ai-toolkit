@@ -109,7 +109,8 @@ type orModel struct {
 }
 
 type orModelReasoning struct {
-	Mandatory bool `json:"mandatory"`
+	SupportedEfforts []string `json:"supported_efforts"`
+	Mandatory        bool     `json:"mandatory"`
 }
 
 type orArchitecture struct {

@@ -8,7 +8,16 @@ import (
 	"github.com/jjmrocha/go-algo/fn"
 )
 
-const orTypeFunction = "function"
+const (
+	orTypeFunction = "function"
+	orEffortNone   = "none"
+)
+
+var orEffortLevels = map[Effort]string{
+	EffortLow:    "minimal",
+	EffortMedium: "medium",
+	EffortMax:    "max",
+}
 
 var orCacheEphemeral = &orCacheControl{Type: "ephemeral"}
 
@@ -87,7 +96,7 @@ func toORReasoning(e Effort) *orReasoning {
 		return &orReasoning{Enabled: &disabled}
 	}
 
-	return &orReasoning{Effort: e.reasoningLevel()}
+	return &orReasoning{Effort: orEffortLevels[e]}
 }
 
 func toORTools(tools []Tool) []orTool {
@@ -157,8 +166,32 @@ func fromORToModelInfo(models []orModel, id string) (*ModelInfo, error) {
 		ContextSize: model.ContextLength,
 		Capabilities: Capabilities{
 			Tools:   slices.Contains(model.SupportedParameters, "tools"),
-			Efforts: reasoningEfforts(slices.Contains(model.SupportedParameters, "reasoning"), model.Reasoning.Mandatory),
+			Efforts: toOREfforts(model),
 			Images:  slices.Contains(model.Architecture.InputModalities, "image"),
 		},
 	}, nil
+}
+
+func toOREfforts(model orModel) []Effort {
+	mandatory := model.Reasoning.Mandatory
+	if !mandatory && !slices.Contains(model.SupportedParameters, "reasoning") {
+		return []Effort{EffortOff}
+	}
+
+	var efforts []Effort
+	if !mandatory {
+		efforts = append(efforts, EffortOff)
+	}
+
+	levels := fn.Filter(model.Reasoning.SupportedEfforts, func(level string) bool {
+		return level != orEffortNone
+	})
+	switch len(levels) {
+	case 0, 1:
+		return append(efforts, EffortMax)
+	case 2:
+		return append(efforts, EffortLow, EffortMax)
+	default:
+		return append(efforts, EffortLow, EffortMedium, EffortMax)
+	}
 }

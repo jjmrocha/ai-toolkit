@@ -48,9 +48,9 @@ type Capabilities struct {
 	// Efforts lists the efforts the model accepts, from the least reasoning to
 	// the most. It is never empty: a model that cannot reason has only
 	// [EffortOff], and a model that cannot stop reasoning has no EffortOff, as on
-	// [ProviderAnthropic]. On [ProviderLlamaCpp] it follows the levels the
-	// model's chat template offers, so a template with fewer than three levels
-	// lists fewer efforts.
+	// [ProviderAnthropic]. On [ProviderLlamaCpp] and [ProviderOpenRouter] it
+	// follows the levels the model offers, so a model with fewer than three
+	// levels lists fewer efforts.
 	Efforts []Effort
 	// Images is true when the model accepts images as input.
 	Images bool

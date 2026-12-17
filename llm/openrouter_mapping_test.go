@@ -120,9 +120,9 @@ func TestToORReasoning(t *testing.T) {
 		input    Effort
 		expected string
 	}{
-		{name: "low maps to the low effort", input: EffortLow, expected: "low"},
+		{name: "low maps to minimal, which OpenRouter moves to the model's lowest level", input: EffortLow, expected: "minimal"},
 		{name: "medium maps to the medium effort", input: EffortMedium, expected: "medium"},
-		{name: "max maps to high, the strongest effort OpenRouter accepts", input: EffortMax, expected: "high"},
+		{name: "max maps to max, which OpenRouter moves to the model's highest level", input: EffortMax, expected: "max"},
 	}
 
 	for _, tc := range tests {
@@ -268,6 +268,7 @@ func TestFromORToModelInfo(t *testing.T) {
 			ContextLength:       1048576,
 			SupportedParameters: []string{"max_tokens", "reasoning", "tools"},
 			Architecture:        orArchitecture{InputModalities: []string{"text", "image", "video"}},
+			Reasoning:           orModelReasoning{SupportedEfforts: []string{"high", "medium", "low", "none"}},
 		}}
 		// when
 		result, err := fromORToModelInfo(capable, "moonshotai/kimi-k3")
@@ -275,6 +276,31 @@ func TestFromORToModelInfo(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, expected, result.Capabilities)
 	})
+
+	effortCases := []struct {
+		name      string
+		reasoning orModelReasoning
+		expected  []Effort
+	}{
+		{name: "lists off and max when the model offers no levels", expected: []Effort{EffortOff, EffortMax}},
+		{name: "lists only max for one level when reasoning is mandatory", reasoning: orModelReasoning{SupportedEfforts: []string{"high"}, Mandatory: true}, expected: []Effort{EffortMax}},
+		{name: "lists off and max for one level besides none", reasoning: orModelReasoning{SupportedEfforts: []string{"high", "none"}}, expected: []Effort{EffortOff, EffortMax}},
+		{name: "lists off, low and max for two levels besides none", reasoning: orModelReasoning{SupportedEfforts: []string{"high", "low", "none"}}, expected: []Effort{EffortOff, EffortLow, EffortMax}},
+		{name: "lists low and max for two levels without none", reasoning: orModelReasoning{SupportedEfforts: []string{"max", "low"}, Mandatory: true}, expected: []Effort{EffortLow, EffortMax}},
+		{name: "lists low, medium and max for three or more levels when reasoning is mandatory", reasoning: orModelReasoning{SupportedEfforts: []string{"max", "xhigh", "high", "medium", "low"}, Mandatory: true}, expected: []Effort{EffortLow, EffortMedium, EffortMax}},
+	}
+
+	for _, tc := range effortCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			listed := []orModel{{ID: "z-ai/glm-5.4", ContextLength: 200000, SupportedParameters: []string{"reasoning"}, Reasoning: tc.reasoning}}
+			// when
+			result, err := fromORToModelInfo(listed, "z-ai/glm-5.4")
+			// then
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, result.Capabilities.Efforts)
+		})
+	}
 
 	t.Run("reports whether the model must reason", func(t *testing.T) {
 		for _, expected := range []bool{true, false} {
