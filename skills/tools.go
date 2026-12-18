@@ -42,7 +42,7 @@ func (c *Collection) RegisterTools(tb *tools.ToolBox) {
 
 	loadTool := llm.Tool{
 		Name: loadToolName,
-		Description: "Load a specialized skill when the task at hand matches one of the available skills. " +
+		Description: "Load a skill by name from the available skills list. " +
 			"The output carries the skill's instructions and the list of files that skill ships.",
 		Schema: tools.NewObjectBuilder().
 			String(skillNameArg, "The name of the skill from the available skills list", true).

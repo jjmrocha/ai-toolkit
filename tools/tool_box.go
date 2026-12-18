@@ -183,8 +183,10 @@ func (tb *ToolBox) SetInterceptor(i Interceptor) {
 // Execute runs the handler for call and wraps the result in an
 // [llm.ToolMessage] ready to append to the conversation. ctx is passed to the
 // handler. It returns [ErrToolNotFound] if no tool matches call.Name, and a
-// wrapped error if the [Interceptor] blocks the call or the handler fails. The
-// message carries both ToolCallID and ToolName, so it works with every provider.
+// wrapped error if the [Interceptor] blocks the call or the handler fails. If
+// ctx is done once the [Interceptor] returns, it returns the wrapped context
+// error and does not run the handler. The message carries both ToolCallID and
+// ToolName, so it works with every provider.
 func (tb *ToolBox) Execute(ctx context.Context, call llm.ToolCall) (*llm.ToolMessage, error) {
 	tb.mu.RLock()
 	e, ok := tb.tools[call.Name]
@@ -199,6 +201,10 @@ func (tb *ToolBox) Execute(ctx context.Context, call llm.ToolCall) (*llm.ToolMes
 		if err := interceptor(ctx, call); err != nil {
 			return nil, fmt.Errorf("tool call %s blocked: %w", call.Name, err)
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("tool call %s: %w", call.Name, err)
 	}
 
 	result, err := e.handler(ctx, call.Arguments)

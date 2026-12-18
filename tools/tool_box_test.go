@@ -405,6 +405,24 @@ func TestToolBoxExecute(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "v", got)
 	})
+
+	t.Run("does not run the handler when the context is cancelled", func(t *testing.T) {
+		// given
+		box := NewToolBox()
+		handlerRan := false
+		require.NoError(t, box.Add(llm.Tool{Name: "write"}, func(context.Context, map[string]any) (string, error) {
+			handlerRan = true
+			return "written", nil
+		}))
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		// when
+		result, err := box.Execute(ctx, llm.ToolCall{Name: "write"})
+		// then
+		assert.Nil(t, result)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.False(t, handlerRan)
+	})
 }
 
 func TestToolBoxSetInterceptor(t *testing.T) {
@@ -449,6 +467,27 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 		// then
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, expectedErr)
+		assert.False(t, handlerRan)
+	})
+
+	t.Run("does not run the handler when the context is cancelled while the interceptor runs", func(t *testing.T) {
+		// given
+		box := NewToolBox()
+		handlerRan := false
+		require.NoError(t, box.Add(llm.Tool{Name: "write"}, func(context.Context, map[string]any) (string, error) {
+			handlerRan = true
+			return "written", nil
+		}))
+		ctx, cancel := context.WithCancel(t.Context())
+		box.SetInterceptor(func(context.Context, llm.ToolCall) error {
+			cancel()
+			return nil
+		})
+		// when
+		result, err := box.Execute(ctx, llm.ToolCall{Name: "write"})
+		// then
+		assert.Nil(t, result)
+		assert.ErrorIs(t, err, context.Canceled)
 		assert.False(t, handlerRan)
 	})
 
