@@ -4,14 +4,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 )
 
 // Feedback receives an [Agent]'s events as they happen, so a caller can follow
 // progress without affecting the conversation. Methods are called from inside
 // the [Agent] method that causes the event, such as [Agent.Process], and must
-// not block. [New] installs [NopFeedback]; pass [NewStdoutFeedback] to
-// [Agent.SetFeedback] to print events.
+// not block. The tools of one reply run at the same time, so
+// [Feedback.ToolCalled] and [Feedback.ToolReturned] can be called from several
+// goroutines at once, and implementations must be safe for concurrent use.
+// [New] installs [NopFeedback]; pass [NewStdoutFeedback] to [Agent.SetFeedback]
+// to print events.
 type Feedback interface {
 	// ToolCalled fires just before the agent runs the named tool, with the
 	// arguments the model passed: nil when there are none, and with JSON types, so
@@ -20,10 +24,10 @@ type Feedback interface {
 	// [Feedback.ToolReturned] gets the same callID for this call. With the
 	// providers in the llm package it is never empty.
 	ToolCalled(callID, toolName string, args map[string]any)
-	// ToolReturned fires just after the agent runs the named tool. Tools run one
-	// at a time, so it always follows its [Feedback.ToolCalled], with the same
-	// callID. result is what the tool returned, empty when err is not nil.
-	// elapsed is how long the call took.
+	// ToolReturned fires just after the agent runs the named tool. It follows its
+	// [Feedback.ToolCalled], with the same callID, but the events of other calls
+	// can come between the two. result is what the tool returned, empty when err
+	// is not nil. elapsed is how long the call took.
 	ToolReturned(callID, toolName string, result string, err error, elapsed time.Duration)
 	// InterimTextReceived fires when a response that asks for tools also has text,
 	// before [Feedback.TokensUsed] for it. It never fires for empty text or for
@@ -56,6 +60,7 @@ type Feedback interface {
 }
 
 type writerFeedback struct {
+	mu  sync.Mutex
 	out io.Writer
 }
 
@@ -73,54 +78,61 @@ func NewWriterFeedback(w io.Writer) Feedback {
 	}
 }
 
-func (w *writerFeedback) ToolCalled(_, toolName string, args map[string]any) {
-	if len(args) == 0 {
-		_, _ = fmt.Fprintln(w.out, "Tool called:", toolName)
-		return
-	}
+func (w *writerFeedback) printLine(values ...any) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 
-	_, _ = fmt.Fprintln(w.out, "Tool called:", toolName, args)
+	_, _ = fmt.Fprintln(w.out, values...)
 }
 
-func (w *writerFeedback) ToolReturned(_, toolName string, result string, err error, elapsed time.Duration) {
-	if err != nil {
-		_, _ = fmt.Fprintln(w.out, "Tool failed:", toolName, err, elapsed)
+func (w *writerFeedback) ToolCalled(callID, toolName string, args map[string]any) {
+	if len(args) == 0 {
+		w.printLine("Tool called:", toolName, callID)
 		return
 	}
 
-	_, _ = fmt.Fprintln(w.out, "Tool returned:", toolName, result, elapsed)
+	w.printLine("Tool called:", toolName, callID, args)
+}
+
+func (w *writerFeedback) ToolReturned(callID, toolName string, result string, err error, elapsed time.Duration) {
+	if err != nil {
+		w.printLine("Tool failed:", toolName, callID, err, elapsed)
+		return
+	}
+
+	w.printLine("Tool returned:", toolName, callID, result, elapsed)
 }
 
 func (w *writerFeedback) InterimTextReceived(content string) {
-	_, _ = fmt.Fprintln(w.out, "Interim text received:", content)
+	w.printLine("Interim text received:", content)
 }
 
 func (w *writerFeedback) ContextCompacted() {
-	_, _ = fmt.Fprintln(w.out, "Context was compacted")
+	w.printLine("Context was compacted")
 }
 
 func (w *writerFeedback) ContextCompactionFailed(err error) {
-	_, _ = fmt.Fprintln(w.out, "Context compaction failed:", err)
+	w.printLine("Context compaction failed:", err)
 }
 
 func (w *writerFeedback) TokensUsed(totalTokens, _ int) {
-	_, _ = fmt.Fprintln(w.out, "Tokens used:", totalTokens)
+	w.printLine("Tokens used:", totalTokens)
 }
 
 func (w *writerFeedback) SessionReset() {
-	_, _ = fmt.Fprintln(w.out, "Session reset")
+	w.printLine("Session reset")
 }
 
 func (w *writerFeedback) SessionStarted() {
-	_, _ = fmt.Fprintln(w.out, "New session started")
+	w.printLine("New session started")
 }
 
 func (w *writerFeedback) SessionResumed(sessionID string) {
-	_, _ = fmt.Fprintln(w.out, "Session resumed:", sessionID)
+	w.printLine("Session resumed:", sessionID)
 }
 
 func (w *writerFeedback) SessionClosed() {
-	_, _ = fmt.Fprintln(w.out, "Session closed")
+	w.printLine("Session closed")
 }
 
 // NopFeedback is a [Feedback] that ignores every event. [New] installs it.

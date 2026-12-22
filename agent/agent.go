@@ -10,6 +10,7 @@ import (
 	"github.com/jjmrocha/ai-toolkit/skills"
 	"github.com/jjmrocha/ai-toolkit/tools"
 	"github.com/jjmrocha/go-algo/fn"
+	"github.com/jjmrocha/go-algo/future"
 	"github.com/jjmrocha/go-algo/token"
 )
 
@@ -260,9 +261,10 @@ func (a *Agent) SetFeedback(fb Feedback) {
 
 // Process runs one round. It appends userInput, if not empty, and calls the
 // model. While the model asks for tools, Process runs them, sends back the
-// results and calls the model again. The round ends with the first reply that
-// asks for no tools. It returns that reply as
-// a [Response] with token usage and timing in [Metadata]. A failing tool is
+// results and calls the model again. The tools of one reply run at the same
+// time, and their results go back in the order of the calls. The round ends
+// with the first reply that asks for no tools. It returns that reply as a
+// [Response] with token usage and timing in [Metadata]. A failing tool is
 // reported to the model as its error text, so the model can recover and the
 // round goes on.
 //
@@ -393,25 +395,32 @@ func (a *Agent) reportReply(reply *llm.AssistantMessage) {
 }
 
 func (a *Agent) runToolCalls(ctx context.Context, calls []llm.ToolCall) ([]llm.Message, time.Duration) {
-	messages := make([]llm.Message, 0, len(calls))
+	start := time.Now()
 
-	var total time.Duration
+	pending := fn.Map(calls, func(call llm.ToolCall) *future.Future[llm.Message] {
+		return future.Async(func() (llm.Message, error) {
+			return a.runToolCall(ctx, call), nil
+		})
+	})
 
-	for _, call := range calls {
-		a.feedback.ToolCalled(call.ID, call.Name, call.Arguments)
+	messages := fn.Map(pending, func(pending *future.Future[llm.Message]) llm.Message {
+		message, _ := pending.Await()
+		return message
+	})
 
-		start := time.Now()
-		result, err := a.toolBox.Execute(ctx, call)
-		elapsed := time.Since(start)
+	return messages, time.Since(start)
+}
 
-		a.feedback.ToolReturned(call.ID, call.Name, toolResult(result), err, elapsed)
+func (a *Agent) runToolCall(ctx context.Context, call llm.ToolCall) llm.Message {
+	a.feedback.ToolCalled(call.ID, call.Name, call.Arguments)
 
-		message := toolMessage(call, result, err)
-		messages = append(messages, message)
-		total += elapsed
-	}
+	start := time.Now()
+	result, err := a.toolBox.Execute(ctx, call)
+	elapsed := time.Since(start)
 
-	return messages, total
+	a.feedback.ToolReturned(call.ID, call.Name, toolResult(result), err, elapsed)
+
+	return toolMessage(call, result, err)
 }
 
 func toolResult(msg *llm.ToolMessage) string {

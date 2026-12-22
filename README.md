@@ -410,6 +410,7 @@ To save a session, store what `Messages` returns. To resume it, pass those
 messages in `SessionConfig.Messages`.
 
 - `ChangeModel` and `ChangeEffort` take effect from the next turn.
+- When the model asks for several tools in one reply, the agent runs them at the same time and sends back the results in the order of the calls. Each tool must be safe for concurrent use.
 - `Config.Interceptor` can change the text, the model or the effort of one user message. For example, it can send an easy question to a smaller model.
 - `Feedback` reports tool calls, token usage, compaction and session events while the agent works. To print them, pass `NewStdoutFeedback` to `SetFeedback`.
 - `Response.Metadata` contains the token usage of the final reply, its stop reason, and the time spent in the model and in tools.

@@ -28,7 +28,9 @@ type Metadata struct {
 	// LLMDuration is the time spent in the round's model calls. It leaves out the
 	// call that writes a compaction summary.
 	LLMDuration time.Duration
-	// ToolDuration is the time spent running tools.
+	// ToolDuration is the time the round waited for its tools to finish. The
+	// tools of one reply run at the same time, so this is the wall time, not the
+	// sum of each call's time.
 	ToolDuration time.Duration
 }
 

@@ -18,13 +18,15 @@ const MaxToolNameLength = 64
 // Handler runs a tool call and returns the result sent back to the model, or an
 // error. The context is the caller's; honor it in any I/O. The arguments are
 // decoded from JSON, so numbers arrive as float64. [Arguments] reads them with
-// typed accessors.
+// typed accessors. An agent can run several calls at the same time, also of one
+// tool, so a Handler must be safe for concurrent use.
 type Handler func(context.Context, map[string]any) (string, error)
 
 // Interceptor decides whether a tool call may run. [ToolBox.Execute] calls it
 // after finding the tool and before the [Handler] runs, with the same context
 // and the call the model made. Returning an error blocks the call. It must not
-// modify the call's arguments.
+// modify the call's arguments. Several calls can run at the same time, so it
+// must be safe for concurrent use.
 type Interceptor func(context.Context, llm.ToolCall) error
 
 // ToolBox pairs [llm.Tool] definitions with the handlers that run them.

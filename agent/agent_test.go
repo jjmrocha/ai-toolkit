@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,7 +115,9 @@ type toolReturn struct {
 }
 
 type recordingFeedback struct {
+	mu            sync.Mutex
 	events        []string
+	toolEvents    []string
 	callIDs       []string
 	tools         []string
 	toolArgs      []map[string]any
@@ -126,15 +130,23 @@ type recordingFeedback struct {
 }
 
 func (f *recordingFeedback) ToolCalled(callID, toolName string, args map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.callIDs = append(f.callIDs, callID)
 	f.tools = append(f.tools, toolName)
 	f.toolArgs = append(f.toolArgs, args)
 	f.events = append(f.events, "ToolCalled")
+	f.toolEvents = append(f.toolEvents, "called "+callID)
 }
 
 func (f *recordingFeedback) ToolReturned(callID, toolName string, result string, err error, elapsed time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.returns = append(f.returns, toolReturn{callID: callID, tool: toolName, result: result, err: err, elapsed: elapsed})
 	f.events = append(f.events, "ToolReturned")
+	f.toolEvents = append(f.toolEvents, "returned "+callID)
 }
 func (f *recordingFeedback) InterimTextReceived(content string) {
 	f.interim = append(f.interim, content)
@@ -156,6 +168,47 @@ func (f *recordingFeedback) SessionClosed()  { f.events = append(f.events, "Sess
 func (f *recordingFeedback) SessionResumed(sessionID string) {
 	f.resumedIDs = append(f.resumedIDs, sessionID)
 	f.events = append(f.events, "SessionResumed")
+}
+
+func twoReviewsLLM() *fakeLLM {
+	return &fakeLLM{
+		replies: []*llm.AssistantMessage{
+			{ToolCalls: []llm.ToolCall{
+				{ID: "call-1", Name: "review", Arguments: map[string]any{"package": "agent"}},
+				{ID: "call-2", Name: "review", Arguments: map[string]any{"package": "llm"}},
+			}},
+			{Content: "done"},
+		},
+		info: &llm.ModelInfo{ContextSize: 1000},
+	}
+}
+
+func meetingToolBox(t testing.TB, work time.Duration) *tools.ToolBox {
+	t.Helper()
+
+	var started sync.WaitGroup
+	started.Add(2)
+
+	bothStarted := make(chan struct{})
+	go func() {
+		started.Wait()
+		close(bothStarted)
+	}()
+
+	tb := tools.NewToolBox()
+	require.NoError(t, tb.Add(llm.Tool{Name: "review"}, func(context.Context, map[string]any) (string, error) {
+		started.Done()
+
+		select {
+		case <-bothStarted:
+			time.Sleep(work)
+			return "ok", nil
+		case <-time.After(time.Second):
+			return "", errors.New("the other call did not start")
+		}
+	}))
+
+	return tb
 }
 
 func mustNewTestAgent(t testing.TB, cfg Config, fb Feedback) *Agent {
@@ -1233,7 +1286,7 @@ func TestProcess(t *testing.T) {
 		assert.ErrorContains(t, fb.returns[0].err, "nope")
 	})
 
-	t.Run("pairs every ToolCalled with a ToolReturned, in order", func(t *testing.T) {
+	t.Run("fires ToolReturned after the ToolCalled with the same id", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
 		fake := &fakeLLM{
@@ -1256,7 +1309,9 @@ func TestProcess(t *testing.T) {
 		_, err := agt.Process(t.Context(), "hi")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, []string{"SessionStarted", "TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
+		require.ElementsMatch(t, []string{"called c1", "returned c1", "called c2", "returned c2"}, fb.toolEvents)
+		assert.Less(t, slices.Index(fb.toolEvents, "called c1"), slices.Index(fb.toolEvents, "returned c1"))
+		assert.Less(t, slices.Index(fb.toolEvents, "called c2"), slices.Index(fb.toolEvents, "returned c2"))
 	})
 
 	t.Run("passes each tool call's id to ToolCalled and ToolReturned", func(t *testing.T) {
@@ -1283,8 +1338,68 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		expected := []string{"call-1", "call-2"}
-		assert.Equal(t, expected, fb.callIDs)
-		assert.Equal(t, expected, fn.Map(fb.returns, func(r toolReturn) string { return r.callID }))
+		assert.ElementsMatch(t, expected, fb.callIDs)
+		assert.ElementsMatch(t, expected, fn.Map(fb.returns, func(r toolReturn) string { return r.callID }))
+	})
+
+	t.Run("runs the tool calls of one response at the same time", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		agt := agentWithLLM(t, twoReviewsLLM(), fb, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: meetingToolBox(t, 0)})
+		// when
+		_, err := agt.Process(t.Context(), "review both packages")
+		// then
+		require.NoError(t, err)
+		require.Len(t, fb.returns, 2)
+		assert.NoError(t, fb.returns[0].err)
+		assert.NoError(t, fb.returns[1].err)
+	})
+
+	t.Run("returns the tool results in call order when a later call finishes first", func(t *testing.T) {
+		// given
+		lastDone := make(chan struct{})
+		tb := tools.NewToolBox()
+		require.NoError(t, tb.Add(llm.Tool{Name: "review"}, func(_ context.Context, args map[string]any) (string, error) {
+			if args["package"] == "llm" {
+				close(lastDone)
+				return "llm is fine", nil
+			}
+
+			select {
+			case <-lastDone:
+				return "agent is fine", nil
+			case <-time.After(time.Second):
+				return "", errors.New("the other call did not finish")
+			}
+		}))
+		agt := agentWithLLM(t, twoReviewsLLM(), &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
+		// when
+		_, err := agt.Process(t.Context(), "review both packages")
+		// then
+		require.NoError(t, err)
+		expected := []llm.Message{
+			llm.ToolMessage{ToolCallID: "call-1", ToolName: "review", Content: "agent is fine"},
+			llm.ToolMessage{ToolCallID: "call-2", ToolName: "review", Content: "llm is fine"},
+		}
+		result := agt.Messages()
+		require.Len(t, result, 6)
+		assert.Equal(t, expected, result[3:5])
+	})
+
+	t.Run("reports ToolDuration as the time the round waited for tools", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		agt := agentWithLLM(t, twoReviewsLLM(), fb, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: meetingToolBox(t, 20*time.Millisecond)})
+		// when
+		result, err := agt.Process(t.Context(), "review both packages")
+		// then
+		require.NoError(t, err)
+		require.Len(t, fb.returns, 2)
+		assert.GreaterOrEqual(t, result.Metadata.ToolDuration, 20*time.Millisecond)
+		assert.Less(t, result.Metadata.ToolDuration, fb.returns[0].elapsed+fb.returns[1].elapsed)
 	})
 
 	t.Run("returns ErrMaxIterations when the iteration cap is reached", func(t *testing.T) {

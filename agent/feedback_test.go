@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,12 +44,19 @@ func TestNewWriterFeedback(t *testing.T) {
 		{
 			name:     "tool called",
 			fire:     func(fb Feedback) { fb.ToolCalled("call-1", "get_weather", map[string]any{"city": "Lisbon"}) },
-			expected: "Tool called: get_weather map[city:Lisbon]\n",
+			expected: "Tool called: get_weather call-1 map[city:Lisbon]\n",
 		},
 		{
 			name:     "tool called without arguments",
 			fire:     func(fb Feedback) { fb.ToolCalled("call-1", "echo", nil) },
-			expected: "Tool called: echo\n",
+			expected: "Tool called: echo call-1\n",
+		},
+		{
+			name: "tool failed",
+			fire: func(fb Feedback) {
+				fb.ToolReturned("call-1", "echo", "", errors.New("boom"), time.Millisecond)
+			},
+			expected: "Tool failed: echo call-1 boom 1ms\n",
 		},
 		{
 			name:     "interim text received",
@@ -106,8 +115,8 @@ func TestNewWriterFeedback(t *testing.T) {
 		result := out.String()
 		expected := "New session started\n" +
 			"Session resumed: abc\n" +
-			"Tool called: echo\n" +
-			"Tool returned: echo ok 1ms\n" +
+			"Tool called: echo call-1\n" +
+			"Tool returned: echo call-1 ok 1ms\n" +
 			"Interim text received: checking\n" +
 			"Context was compacted\n" +
 			"Context compaction failed: boom\n" +
@@ -115,6 +124,26 @@ func TestNewWriterFeedback(t *testing.T) {
 			"Session reset\n" +
 			"Session closed\n"
 		assert.Equal(t, expected, result)
+	})
+
+	t.Run("is safe for concurrent use", func(t *testing.T) {
+		// given
+		const calls = 50
+		var out bytes.Buffer
+		var wg sync.WaitGroup
+		fb := NewWriterFeedback(&out)
+		// when
+		for range calls {
+			wg.Go(func() {
+				fb.ToolCalled("call-1", "echo", nil)
+				fb.ToolReturned("call-1", "echo", "ok", nil, time.Millisecond)
+			})
+		}
+		wg.Wait()
+		// then
+		result := out.String()
+		assert.Equal(t, calls, strings.Count(result, "Tool called: echo call-1\n"))
+		assert.Equal(t, calls, strings.Count(result, "Tool returned: echo call-1 ok 1ms\n"))
 	})
 }
 
