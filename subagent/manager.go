@@ -17,7 +17,7 @@ type childFeedback struct {
 	fb   Feedback
 }
 
-func (c *childFeedback) ToolCalled(toolName string, _ map[string]any) {
+func (c *childFeedback) ToolCalled(_, toolName string, _ map[string]any) {
 	c.fb.ToolCalled(c.name, toolName)
 }
 

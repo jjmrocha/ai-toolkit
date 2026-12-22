@@ -398,13 +398,13 @@ func (a *Agent) runToolCalls(ctx context.Context, calls []llm.ToolCall) ([]llm.M
 	var total time.Duration
 
 	for _, call := range calls {
-		a.feedback.ToolCalled(call.Name, call.Arguments)
+		a.feedback.ToolCalled(call.ID, call.Name, call.Arguments)
 
 		start := time.Now()
 		result, err := a.toolBox.Execute(ctx, call)
 		elapsed := time.Since(start)
 
-		a.feedback.ToolReturned(call.Name, toolResult(result), err, elapsed)
+		a.feedback.ToolReturned(call.ID, call.Name, toolResult(result), err, elapsed)
 
 		message := toolMessage(call, result, err)
 		messages = append(messages, message)

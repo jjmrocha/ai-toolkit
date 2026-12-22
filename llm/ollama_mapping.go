@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/jjmrocha/go-algo/fn"
+	"github.com/jjmrocha/go-algo/token"
 )
 
 func toOllamaMessages(messages []Message) []ollamaMessage {
@@ -98,6 +99,7 @@ func fromOllamaToAssistantMessage(resp ollamaChatResponse) *AssistantMessage {
 
 func fromOllamaToolCall(call ollamaToolCall) ToolCall {
 	return ToolCall{
+		ID:        token.New(),
 		Name:      call.Function.Name,
 		Arguments: call.Function.Arguments,
 	}

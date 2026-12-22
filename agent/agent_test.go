@@ -105,6 +105,7 @@ func systemContent(t *testing.T, messages []llm.Message) string {
 }
 
 type toolReturn struct {
+	callID  string
 	tool    string
 	result  string
 	err     error
@@ -113,6 +114,7 @@ type toolReturn struct {
 
 type recordingFeedback struct {
 	events        []string
+	callIDs       []string
 	tools         []string
 	toolArgs      []map[string]any
 	returns       []toolReturn
@@ -123,14 +125,15 @@ type recordingFeedback struct {
 	resumedIDs    []string
 }
 
-func (f *recordingFeedback) ToolCalled(toolName string, args map[string]any) {
+func (f *recordingFeedback) ToolCalled(callID, toolName string, args map[string]any) {
+	f.callIDs = append(f.callIDs, callID)
 	f.tools = append(f.tools, toolName)
 	f.toolArgs = append(f.toolArgs, args)
 	f.events = append(f.events, "ToolCalled")
 }
 
-func (f *recordingFeedback) ToolReturned(toolName string, result string, err error, elapsed time.Duration) {
-	f.returns = append(f.returns, toolReturn{tool: toolName, result: result, err: err, elapsed: elapsed})
+func (f *recordingFeedback) ToolReturned(callID, toolName string, result string, err error, elapsed time.Duration) {
+	f.returns = append(f.returns, toolReturn{callID: callID, tool: toolName, result: result, err: err, elapsed: elapsed})
 	f.events = append(f.events, "ToolReturned")
 }
 func (f *recordingFeedback) InterimTextReceived(content string) {
@@ -1254,6 +1257,34 @@ func TestProcess(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, []string{"SessionStarted", "TokensUsed", "ToolCalled", "ToolReturned", "ToolCalled", "ToolReturned", "TokensUsed"}, fb.events)
+	})
+
+	t.Run("passes each tool call's id to ToolCalled and ToolReturned", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{
+				{ToolCalls: []llm.ToolCall{
+					{ID: "call-1", Name: "read_file", Arguments: map[string]any{"path": "go.mod"}},
+					{ID: "call-2", Name: "read_file", Arguments: map[string]any{"path": "README.md"}},
+				}},
+				{Content: "done", Stats: llm.Stats{TotalTokens: 20}},
+			},
+			info: &llm.ModelInfo{ContextSize: 1000},
+		}
+		tb := tools.NewToolBox()
+		require.NoError(t, tb.Add(llm.Tool{Name: "read_file"}, func(context.Context, map[string]any) (string, error) {
+			return "content", nil
+		}))
+		agt := agentWithLLM(t, fake, fb, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
+		// when
+		_, err := agt.Process(t.Context(), "read both files")
+		// then
+		require.NoError(t, err)
+		expected := []string{"call-1", "call-2"}
+		assert.Equal(t, expected, fb.callIDs)
+		assert.Equal(t, expected, fn.Map(fb.returns, func(r toolReturn) string { return r.callID }))
 	})
 
 	t.Run("returns ErrMaxIterations when the iteration cap is reached", func(t *testing.T) {

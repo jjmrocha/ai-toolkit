@@ -164,7 +164,7 @@ func TestFromOllamaToAssistantMessage(t *testing.T) {
 		assert.Equal(t, "length", result.StopReason)
 	})
 
-	t.Run("maps tool calls with object arguments and no id", func(t *testing.T) {
+	t.Run("maps tool calls with object arguments and gives them an id", func(t *testing.T) {
 		// given
 		resp := ollamaChatResponse{Message: ollamaResponseMessage{ToolCalls: []ollamaToolCall{{
 			Function: ollamaToolCallFunction{Name: "get_weather", Arguments: map[string]any{"city": "Tokyo"}},
@@ -172,9 +172,25 @@ func TestFromOllamaToAssistantMessage(t *testing.T) {
 		// when
 		result := fromOllamaToAssistantMessage(resp)
 		// then
-		expected := ToolCall{Name: "get_weather", Arguments: map[string]any{"city": "Tokyo"}}
 		require.Len(t, result.ToolCalls, 1)
-		assert.Equal(t, expected, result.ToolCalls[0])
+		assert.NotEmpty(t, result.ToolCalls[0].ID)
+		assert.Equal(t, "get_weather", result.ToolCalls[0].Name)
+		assert.Equal(t, map[string]any{"city": "Tokyo"}, result.ToolCalls[0].Arguments)
+	})
+
+	t.Run("gives each tool call its own id", func(t *testing.T) {
+		// given
+		resp := ollamaChatResponse{Message: ollamaResponseMessage{ToolCalls: []ollamaToolCall{
+			{Function: ollamaToolCallFunction{Name: "read_file", Arguments: map[string]any{"path": "go.mod"}}},
+			{Function: ollamaToolCallFunction{Name: "read_file", Arguments: map[string]any{"path": "README.md"}}},
+		}}}
+		// when
+		result := fromOllamaToAssistantMessage(resp)
+		// then
+		require.Len(t, result.ToolCalls, 2)
+		assert.NotEmpty(t, result.ToolCalls[0].ID)
+		assert.NotEmpty(t, result.ToolCalls[1].ID)
+		assert.NotEqual(t, result.ToolCalls[0].ID, result.ToolCalls[1].ID)
 	})
 }
 

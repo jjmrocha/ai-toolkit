@@ -13,8 +13,8 @@ import (
 func exerciseAllEvents(fb Feedback) {
 	fb.SessionStarted()
 	fb.SessionResumed("abc")
-	fb.ToolCalled("echo", nil)
-	fb.ToolReturned("echo", "ok", nil, time.Millisecond)
+	fb.ToolCalled("call-1", "echo", nil)
+	fb.ToolReturned("call-1", "echo", "ok", nil, time.Millisecond)
 	fb.InterimTextReceived("checking")
 	fb.ContextCompacted()
 	fb.ContextCompactionFailed(errors.New("boom"))
@@ -41,12 +41,12 @@ func TestNewWriterFeedback(t *testing.T) {
 		},
 		{
 			name:     "tool called",
-			fire:     func(fb Feedback) { fb.ToolCalled("get_weather", map[string]any{"city": "Lisbon"}) },
+			fire:     func(fb Feedback) { fb.ToolCalled("call-1", "get_weather", map[string]any{"city": "Lisbon"}) },
 			expected: "Tool called: get_weather map[city:Lisbon]\n",
 		},
 		{
 			name:     "tool called without arguments",
-			fire:     func(fb Feedback) { fb.ToolCalled("echo", nil) },
+			fire:     func(fb Feedback) { fb.ToolCalled("call-1", "echo", nil) },
 			expected: "Tool called: echo\n",
 		},
 		{

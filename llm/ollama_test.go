@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jjmrocha/go-algo/fn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,7 +167,11 @@ func TestOllamaChat(t *testing.T) {
 			{Name: "get_weather", Arguments: map[string]any{"city": "Tokyo"}},
 			{Name: "get_time", Arguments: map[string]any{"zone": "JST"}},
 		}
-		assert.Equal(t, expected, result.ToolCalls)
+		withoutIDs := fn.Map(result.ToolCalls, func(call ToolCall) ToolCall {
+			call.ID = ""
+			return call
+		})
+		assert.Equal(t, expected, withoutIDs)
 	})
 
 	t.Run("returns an error when a chunk mid-stream carries an error field", func(t *testing.T) {

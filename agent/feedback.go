@@ -15,13 +15,16 @@ import (
 type Feedback interface {
 	// ToolCalled fires just before the agent runs the named tool, with the
 	// arguments the model passed: nil when there are none, and with JSON types, so
-	// numbers are float64. The tool runs with this map; do not modify it.
-	ToolCalled(toolName string, args map[string]any)
+	// numbers are float64. The tool runs with this map; do not modify it. callID
+	// is the call's [llm.ToolCall.ID], which the call's result also carries, and
+	// [Feedback.ToolReturned] gets the same callID for this call. With the
+	// providers in the llm package it is never empty.
+	ToolCalled(callID, toolName string, args map[string]any)
 	// ToolReturned fires just after the agent runs the named tool. Tools run one
-	// at a time, so it always follows its [Feedback.ToolCalled]. result is what
-	// the tool returned, empty when err is not nil. elapsed is how long the call
-	// took.
-	ToolReturned(toolName string, result string, err error, elapsed time.Duration)
+	// at a time, so it always follows its [Feedback.ToolCalled], with the same
+	// callID. result is what the tool returned, empty when err is not nil.
+	// elapsed is how long the call took.
+	ToolReturned(callID, toolName string, result string, err error, elapsed time.Duration)
 	// InterimTextReceived fires when a response that asks for tools also has text,
 	// before [Feedback.TokensUsed] for it. It never fires for empty text or for
 	// the final answer, which is in [Response.Content].
@@ -70,7 +73,7 @@ func NewWriterFeedback(w io.Writer) Feedback {
 	}
 }
 
-func (w *writerFeedback) ToolCalled(toolName string, args map[string]any) {
+func (w *writerFeedback) ToolCalled(_, toolName string, args map[string]any) {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(w.out, "Tool called:", toolName)
 		return
@@ -79,7 +82,7 @@ func (w *writerFeedback) ToolCalled(toolName string, args map[string]any) {
 	_, _ = fmt.Fprintln(w.out, "Tool called:", toolName, args)
 }
 
-func (w *writerFeedback) ToolReturned(toolName string, result string, err error, elapsed time.Duration) {
+func (w *writerFeedback) ToolReturned(_, toolName string, result string, err error, elapsed time.Duration) {
 	if err != nil {
 		_, _ = fmt.Fprintln(w.out, "Tool failed:", toolName, err, elapsed)
 		return
@@ -125,15 +128,15 @@ func (w *writerFeedback) SessionClosed() {
 //
 //	type toolLogger struct{ agent.NopFeedback }
 //
-//	func (toolLogger) ToolCalled(name string, _ map[string]any) { log.Println(name) }
+//	func (toolLogger) ToolCalled(_, name string, _ map[string]any) { log.Println(name) }
 type NopFeedback struct{}
 
 // ToolCalled does nothing.
-func (NopFeedback) ToolCalled(_ string, _ map[string]any) {
+func (NopFeedback) ToolCalled(_, _ string, _ map[string]any) {
 }
 
 // ToolReturned does nothing.
-func (NopFeedback) ToolReturned(_ string, _ string, _ error, _ time.Duration) {
+func (NopFeedback) ToolReturned(_, _ string, _ string, _ error, _ time.Duration) {
 }
 
 // InterimTextReceived does nothing.
