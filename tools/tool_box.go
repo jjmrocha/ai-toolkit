@@ -56,6 +56,19 @@ func NewToolBox() *ToolBox {
 	}
 }
 
+// Clone returns a new ToolBox with the same tools, handlers and [Interceptor].
+// Adding or removing tools, or setting the interceptor, in one does not change
+// the other. The handlers themselves are shared.
+func (tb *ToolBox) Clone() *ToolBox {
+	tb.mu.RLock()
+	defer tb.mu.RUnlock()
+
+	return &ToolBox{
+		tools:       maps.Clone(tb.tools),
+		interceptor: tb.interceptor,
+	}
+}
+
 // ValidToolName reports whether [ToolBox.Add] accepts name: 1 to
 // [MaxToolNameLength] characters, each a letter, digit, underscore or hyphen.
 // Use it to check a name that comes from outside, such as an MCP server.

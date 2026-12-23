@@ -422,18 +422,14 @@ A sub-agent does a task in its own conversation, and the main agent gets only th
 answer. Its context stays small, even when the task reads many files.
 
 ```go
-explorerAgent, err := agent.New(ctx, agent.Config{Model: "openai/gpt-4o", MaxIterations: 20}, model)
-if err != nil {
-	return err
-}
-
 manager := subagent.NewManager()
 
 explorer := subagent.Config{
 	Name:        "explore",
 	Description: "Finds code and answers questions about the codebase",
 	Prompt:      "You explore a codebase and report what you find.",
-	Agent:       explorerAgent,
+	LLM:         model,
+	Agent:       agent.Config{Model: "openai/gpt-4o", MaxIterations: 20},
 	ToolBox:     readOnlyTools,
 }
 
@@ -456,13 +452,14 @@ Each sub-agent has its own prompt, tools and skills, and inherits nothing from t
 agent that calls it. Do not give it the `ToolBox` that holds the `subagent` tool,
 because it could then start more sub-agents with no limit.
 
-An `agent.Agent` runs one task at a time. If it is busy, `Run` returns
-`ErrAgentBusy`, so use a separate agent for each sub-agent that must run in
-parallel. If those sub-agents have skills, give each one its own `ToolBox` too.
+Runs can happen at the same time, also of the same sub-agent. Each run gets its
+own agent and its own copy of the `ToolBox`. The tools themselves are shared, so
+they must be safe for concurrent use.
 
-`SetFeedback` reports the progress of each run. `SetDebugger` gives you the whole
-conversation when a run ends, so you can see how the sub-agent followed its
-instructions.
+`SetFeedback` reports the progress of each run, with its session ID in every
+event. `RunningCount` tells how many runs are in progress. `SetDebugger` gives you
+the whole conversation when a run ends, so you can see how the sub-agent followed
+its instructions.
 
 ## Security
 

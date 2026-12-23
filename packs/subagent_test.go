@@ -21,7 +21,7 @@ const (
 	subagentModelInfo   = `{"model_info":{"general.architecture":"test","test.context_length":8192}}`
 )
 
-func newSubAgentChild(t *testing.T, reply string) *agent.Agent {
+func newSubAgentModel(t *testing.T, reply string) *llm.LLM {
 	t.Helper()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,21 +39,19 @@ func newSubAgentChild(t *testing.T, reply string) *agent.Agent {
 	model, err := llm.New(llm.Config{Provider: llm.ProviderOllama, BaseURL: server.URL})
 	require.NoError(t, err)
 
-	child, err := agent.New(t.Context(), agent.Config{Model: "test"}, model)
-	require.NoError(t, err)
-
-	return child
+	return model
 }
 
 func newSubAgentManager(t *testing.T, reply string) *subagent.Manager {
 	t.Helper()
 
-	child := newSubAgentChild(t, reply)
+	model := newSubAgentModel(t, reply)
+	agentCfg := agent.Config{Model: "test"}
 	manager := subagent.NewManager()
 
-	require.NoError(t, manager.Register(subagent.Config{Name: "review", Description: "Reviews code", Agent: child}))
-	require.NoError(t, manager.Register(subagent.Config{Name: "plain", Agent: child}))
-	require.NoError(t, manager.Register(subagent.Config{Name: "explore", Description: "Finds code", Agent: child}))
+	require.NoError(t, manager.Register(subagent.Config{Name: "review", Description: "Reviews code", LLM: model, Agent: agentCfg}))
+	require.NoError(t, manager.Register(subagent.Config{Name: "plain", LLM: model, Agent: agentCfg}))
+	require.NoError(t, manager.Register(subagent.Config{Name: "explore", Description: "Finds code", LLM: model, Agent: agentCfg}))
 
 	return manager
 }
@@ -136,8 +134,8 @@ func TestSubAgentTools(t *testing.T) {
 
 		defer func() { _ = pack.Close() }()
 
-		late := newSubAgentChild(t, subagentAnswerReply)
-		require.NoError(t, manager.Register(subagent.Config{Name: "late", Agent: late}))
+		model := newSubAgentModel(t, subagentAnswerReply)
+		require.NoError(t, manager.Register(subagent.Config{Name: "late", LLM: model, Agent: agent.Config{Model: "test"}}))
 		// when
 		result, ok := toolBox.Tool(subagentToolName)
 		// then

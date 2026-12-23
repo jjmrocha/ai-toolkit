@@ -14,10 +14,12 @@ import "github.com/jjmrocha/ai-toolkit/llm"
 // [Manager.Run] returns, such as [agent.ErrMaxIterations].
 //
 // A run that [Manager.Run] rejects before it starts the sub-agent, for an empty
-// prompt, an unknown name or a busy agent, has no conversation and does not
-// call it.
+// prompt or an unknown name, for example, has no conversation and does not call
+// it.
 //
 // [Manager.Run] calls it before it returns, so a slow Debugger delays the
 // answer. Runs can happen at the same time, so it must be safe for concurrent
 // use.
 type Debugger func(agentName string, messages []llm.Message, err error)
+
+func nopDebugger(string, []llm.Message, error) {}

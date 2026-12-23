@@ -92,6 +92,60 @@ func TestSanitizeToolName(t *testing.T) {
 	})
 }
 
+func TestToolBoxClone(t *testing.T) {
+	t.Run("copies the tools and their handlers", func(t *testing.T) {
+		// given
+		toolBox := NewToolBox()
+		require.NoError(t, toolBox.Add(llm.Tool{Name: "read_file"}, func(context.Context, map[string]any) (string, error) {
+			return "content", nil
+		}))
+		// when
+		result := toolBox.Clone()
+		// then
+		assert.Equal(t, toolBox.Tools(), result.Tools())
+		message, err := result.Execute(t.Context(), llm.ToolCall{ID: "call-1", Name: "read_file"})
+		require.NoError(t, err)
+		assert.Equal(t, "content", message.Content)
+	})
+
+	t.Run("copies the interceptor", func(t *testing.T) {
+		// given
+		errBlocked := errors.New("blocked")
+		toolBox := NewToolBox()
+		require.NoError(t, toolBox.Add(llm.Tool{Name: "read_file"}, noopHandler))
+		toolBox.SetInterceptor(func(context.Context, llm.ToolCall) error { return errBlocked })
+		// when
+		result := toolBox.Clone()
+		// then
+		_, err := result.Execute(t.Context(), llm.ToolCall{ID: "call-1", Name: "read_file"})
+		assert.ErrorIs(t, err, errBlocked)
+	})
+
+	t.Run("keeps later changes in one box out of the other", func(t *testing.T) {
+		// given
+		toolBox := NewToolBox()
+		require.NoError(t, toolBox.Add(llm.Tool{Name: "read_file"}, noopHandler))
+		// when
+		result := toolBox.Clone()
+		// then
+		result.Remove("read_file")
+		require.NoError(t, result.Add(llm.Tool{Name: "skill_load"}, noopHandler))
+		require.NoError(t, toolBox.Add(llm.Tool{Name: "write_file"}, noopHandler))
+		assert.Equal(t, []llm.Tool{{Name: "read_file"}, {Name: "write_file"}}, toolBox.Tools())
+		assert.Equal(t, []llm.Tool{{Name: "skill_load"}}, result.Tools())
+	})
+
+	t.Run("accepts tools in the copy of an empty box", func(t *testing.T) {
+		// given
+		toolBox := NewToolBox()
+		// when
+		result := toolBox.Clone()
+		// then
+		require.NoError(t, result.Add(llm.Tool{Name: "read_file"}, noopHandler))
+		assert.Len(t, result.Tools(), 1)
+	})
+}
+
 func TestToolBoxAdd(t *testing.T) {
 	t.Run("registers a tool with a valid name", func(t *testing.T) {
 		// given

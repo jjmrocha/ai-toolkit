@@ -3,6 +3,7 @@ package subagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jjmrocha/ai-toolkit/agent"
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -23,6 +25,7 @@ import (
 )
 
 const (
+	testModel     = "test"
 	answerReply   = `{"message":{"content":"the answer"},"done":true,"prompt_eval_count":20,"eval_count":10}`
 	toolCallReply = `{"message":{"content":"","tool_calls":[{"function":{"name":"echo","arguments":{"text":"hi"}}}]},"done":true,"prompt_eval_count":10,"eval_count":5}`
 	errorReply    = `{"error":"boom"}`
@@ -82,33 +85,37 @@ type recordingFeedback struct {
 	events     []string
 	finishErrs []error
 	cached     []int
+	sessionIDs []string
 }
 
-func (f *recordingFeedback) record(event string) {
+func (f *recordingFeedback) record(sessionID, event string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, event)
+	f.sessionIDs = append(f.sessionIDs, sessionID)
 }
 
-func (f *recordingFeedback) SubagentStarted(agentName string) {
-	f.record("started " + agentName)
+func (f *recordingFeedback) SubagentStarted(sessionID, agentName string) {
+	f.record(sessionID, "started "+agentName)
 }
 
-func (f *recordingFeedback) SubagentFinished(agentName string, err error) {
+func (f *recordingFeedback) SubagentFinished(sessionID, agentName string, err error) {
+	f.record(sessionID, "finished "+agentName)
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, "finished "+agentName)
 	f.finishErrs = append(f.finishErrs, err)
 }
 
-func (f *recordingFeedback) ToolCalled(agentName string, toolName string) {
-	f.record("tool " + agentName + " " + toolName)
+func (f *recordingFeedback) ToolCalled(sessionID, agentName, toolName string) {
+	f.record(sessionID, "tool "+agentName+" "+toolName)
 }
 
-func (f *recordingFeedback) TokensUsed(agentName string, totalTokens, cacheReadTokens int) {
+func (f *recordingFeedback) TokensUsed(sessionID, agentName string, totalTokens, cacheReadTokens int) {
+	f.record(sessionID, fmt.Sprintf("tokens %s %d", agentName, totalTokens))
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, fmt.Sprintf("tokens %s %d", agentName, totalTokens))
 	f.cached = append(f.cached, cacheReadTokens)
 }
 
@@ -116,6 +123,12 @@ func (f *recordingFeedback) recordedCached() []int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.cached)
+}
+
+func (f *recordingFeedback) recordedSessionIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessionIDs)
 }
 
 func (f *recordingFeedback) recorded() ([]string, []error) {
@@ -168,17 +181,6 @@ func newModelServer(t *testing.T, replies ...string) (*llm.LLM, *modelServer) {
 	return model, recorder
 }
 
-func newChild(t *testing.T, replies ...string) (*agent.Agent, *modelServer) {
-	t.Helper()
-
-	model, server := newModelServer(t, replies...)
-
-	child, err := agent.New(t.Context(), agent.Config{Model: "test"}, model)
-	require.NoError(t, err)
-
-	return child, server
-}
-
 func newEchoToolBox(t *testing.T, calls *[]map[string]any) *tools.ToolBox {
 	t.Helper()
 
@@ -197,6 +199,60 @@ func newEchoToolBox(t *testing.T, calls *[]map[string]any) *tools.ToolBox {
 	require.NoError(t, err)
 
 	return toolBox
+}
+
+func newMeetingToolBox(t *testing.T, parties int) *tools.ToolBox {
+	t.Helper()
+
+	var arrived sync.WaitGroup
+
+	arrived.Add(parties)
+
+	everyoneArrived := make(chan struct{})
+
+	go func() {
+		arrived.Wait()
+		close(everyoneArrived)
+	}()
+
+	echoTool := llm.Tool{Name: "echo", Schema: tools.NewObjectBuilder().Build()}
+	toolBox := tools.NewToolBox()
+
+	err := toolBox.Add(echoTool, func(ctx context.Context, _ map[string]any) (string, error) {
+		arrived.Done()
+
+		select {
+		case <-everyoneArrived:
+			return "echoed", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+	require.NoError(t, err)
+
+	return toolBox
+}
+
+func runAtTheSameTime(t *testing.T, manager *Manager, name string, prompts ...string) ([]string, []error) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	answers := make([]string, len(prompts))
+	errs := make([]error, len(prompts))
+
+	var group sync.WaitGroup
+
+	for i, prompt := range prompts {
+		group.Go(func() {
+			answers[i], errs[i] = manager.Run(ctx, name, prompt)
+		})
+	}
+
+	group.Wait()
+
+	return answers, errs
 }
 
 func newNotesSkills(t *testing.T) *skills.Collection {
@@ -222,42 +278,23 @@ func TestNewManager(t *testing.T) {
 }
 
 func TestManagerRegister(t *testing.T) {
-	t.Run("rejects an invalid config and registers nothing", func(t *testing.T) {
-		child, _ := newChild(t, answerReply)
-
-		tests := map[string]struct {
-			cfg      Config
-			expected error
-		}{
-			"empty name": {
-				cfg:      Config{Description: "Finds code", Agent: child},
-				expected: ErrNoName,
-			},
-			"no agent": {
-				cfg:      Config{Name: "explore"},
-				expected: ErrNoAgent,
-			},
-		}
-
-		for name, tt := range tests {
-			t.Run(name, func(t *testing.T) {
-				// given
-				manager := NewManager()
-				// when
-				err := manager.Register(tt.cfg)
-				// then
-				assert.ErrorIs(t, err, tt.expected)
-				assert.Empty(t, manager.Agents())
-			})
-		}
-	})
-
-	t.Run("accepts a config with only a name and an agent", func(t *testing.T) {
+	t.Run("rejects an empty name and registers nothing", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
 		// when
-		err := manager.Register(Config{Name: "explore", Agent: child})
+		err := manager.Register(Config{Description: "Finds code", LLM: model, Agent: agent.Config{Model: testModel}})
+		// then
+		assert.ErrorIs(t, err, ErrNoName)
+		assert.Empty(t, manager.Agents())
+	})
+
+	t.Run("accepts a config with only a name, an LLM and a model", func(t *testing.T) {
+		// given
+		model, _ := newModelServer(t, answerReply)
+		manager := NewManager()
+		// when
+		err := manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}})
 		// then
 		require.NoError(t, err)
 		expected := []Info{{Name: "explore"}}
@@ -266,11 +303,11 @@ func TestManagerRegister(t *testing.T) {
 
 	t.Run("replaces the agent registered under the same name", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Description: "old", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Description: "old", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
-		err := manager.Register(Config{Name: "explore", Description: "new", Agent: child})
+		err := manager.Register(Config{Name: "explore", Description: "new", LLM: model, Agent: agent.Config{Model: testModel}})
 		// then
 		require.NoError(t, err)
 		expected := []Info{{Name: "explore", Description: "new"}}
@@ -281,10 +318,10 @@ func TestManagerRegister(t *testing.T) {
 func TestManagerAgents(t *testing.T) {
 	t.Run("returns every agent sorted by name", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "review", Description: "Reviews code", Agent: child}))
-		require.NoError(t, manager.Register(Config{Name: "explore", Description: "Finds code", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "review", Description: "Reviews code", LLM: model, Agent: agent.Config{Model: testModel}}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Description: "Finds code", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		result := manager.Agents()
 		// then
@@ -305,12 +342,83 @@ func TestManagerAgents(t *testing.T) {
 	})
 }
 
+type countingFeedback struct {
+	NopFeedback
+	manager  *Manager
+	started  []int
+	finished []int
+}
+
+func (f *countingFeedback) SubagentStarted(_, _ string) {
+	f.started = append(f.started, f.manager.RunningCount())
+}
+
+func (f *countingFeedback) SubagentFinished(_, _ string, _ error) {
+	f.finished = append(f.finished, f.manager.RunningCount())
+}
+
+func TestManagerRunningCount(t *testing.T) {
+	t.Run("returns 0 when nothing runs", func(t *testing.T) {
+		// given
+		manager := NewManager()
+		// when
+		result := manager.RunningCount()
+		// then
+		assert.Zero(t, result)
+	})
+
+	t.Run("gives the feedback the new number at the start and the end of a run", func(t *testing.T) {
+		tests := map[string]string{
+			"successful run": answerReply,
+			"failed run":     errorReply,
+		}
+
+		for name, reply := range tests {
+			t.Run(name, func(t *testing.T) {
+				// given
+				model, _ := newModelServer(t, reply)
+				manager := NewManager()
+				feedback := &countingFeedback{manager: manager}
+				manager.SetFeedback(feedback)
+				require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
+				// when
+				_, _ = manager.Run(t.Context(), "explore", "find the parser")
+				// then
+				assert.Equal(t, []int{1}, feedback.started)
+				assert.Equal(t, []int{0}, feedback.finished)
+			})
+		}
+	})
+
+	t.Run("counts two runs of the same agent as two", func(t *testing.T) {
+		// given
+		model, _ := newModelServer(t, toolCallReply, answerReply)
+		manager := NewManager()
+		toolBox := tools.NewToolBox()
+		echoTool := llm.Tool{Name: "echo", Schema: tools.NewObjectBuilder().Build()}
+		feedback := &countingFeedback{manager: manager}
+		manager.SetFeedback(feedback)
+		require.NoError(t, toolBox.Add(echoTool, func(ctx context.Context, _ map[string]any) (string, error) {
+			return manager.Run(ctx, "explore", "find the lexer")
+		}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox}))
+		// when
+		_, err := manager.Run(t.Context(), "explore", "find the parser")
+		// then
+		require.NoError(t, err)
+		result := manager.RunningCount()
+		assert.Equal(t, []int{1, 2}, feedback.started)
+		assert.Equal(t, []int{1, 0}, feedback.finished)
+		assert.Zero(t, result)
+	})
+}
+
 func TestManagerRun(t *testing.T) {
 	t.Run("returns the child's final answer", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		result, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -320,9 +428,9 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("sends the agent's prompt as the system message and the task as the user message", func(t *testing.T) {
 		// given
-		child, server := newChild(t, answerReply)
+		model, server := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -338,9 +446,9 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("starts every run with a fresh conversation", func(t *testing.T) {
 		// given
-		child, server := newChild(t, answerReply)
+		model, server := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", LLM: model, Agent: agent.Config{Model: testModel}}))
 		_, err := manager.Run(t.Context(), "explore", "first task")
 		require.NoError(t, err)
 		// when
@@ -360,9 +468,9 @@ func TestManagerRun(t *testing.T) {
 		// given
 		var calls []map[string]any
 
-		child, server := newChild(t, toolCallReply, answerReply)
+		model, server := newModelServer(t, toolCallReply, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: newEchoToolBox(t, &calls)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: newEchoToolBox(t, &calls)}))
 		// when
 		result, err := manager.Run(t.Context(), "explore", "say hi")
 		// then
@@ -386,14 +494,14 @@ func TestManagerRun(t *testing.T) {
 			debuggedErr   error
 		)
 
-		child, _ := newChild(t, toolCallReply, answerReply)
+		model, _ := newModelServer(t, toolCallReply, answerReply)
 		manager := NewManager()
 		manager.SetDebugger(func(agentName string, messages []llm.Message, err error) {
 			debuggedAgent = agentName
 			debugged = messages
 			debuggedErr = err
 		})
-		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", Agent: child, ToolBox: newEchoToolBox(t, &calls)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: newEchoToolBox(t, &calls)}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "say hi")
 		// then
@@ -412,9 +520,9 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("offers the child no tools when the agent has no ToolBox", func(t *testing.T) {
 		// given
-		child, server := newChild(t, answerReply)
+		model, server := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -424,12 +532,12 @@ func TestManagerRun(t *testing.T) {
 		assert.Empty(t, requests[0].Tools)
 	})
 
-	t.Run("offers the agent's skills during the run and removes their tools afterwards", func(t *testing.T) {
+	t.Run("offers the agent's skills during the run and leaves the ToolBox unchanged", func(t *testing.T) {
 		// given
-		child, server := newChild(t, answerReply)
+		model, server := newModelServer(t, answerReply)
 		toolBox := tools.NewToolBox()
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: toolBox, Skills: newNotesSkills(t)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox, Skills: newNotesSkills(t)}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "take a note")
 		// then
@@ -441,24 +549,11 @@ func TestManagerRun(t *testing.T) {
 		assert.Empty(t, toolBox.Tools())
 	})
 
-	t.Run("removes the skill tools when the child fails", func(t *testing.T) {
-		// given
-		child, _ := newChild(t, errorReply)
-		toolBox := tools.NewToolBox()
-		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: toolBox, Skills: newNotesSkills(t)}))
-		// when
-		_, err := manager.Run(t.Context(), "explore", "take a note")
-		// then
-		require.Error(t, err)
-		assert.Empty(t, toolBox.Tools())
-	})
-
 	t.Run("returns an empty answer when the child ends without text", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, `{"message":{"content":""},"done":true}`)
+		model, _ := newModelServer(t, `{"message":{"content":""},"done":true}`)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		result, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -468,9 +563,9 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("rejects an empty prompt without calling the model", func(t *testing.T) {
 		// given
-		child, server := newChild(t, answerReply)
+		model, server := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		result, err := manager.Run(t.Context(), "explore", "")
 		// then
@@ -481,10 +576,10 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("names the missing agent when the agent is unknown", func(t *testing.T) {
 		// given
-		child, server := newChild(t, answerReply)
+		model, server := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "review", Agent: child}))
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "review", LLM: model, Agent: agent.Config{Model: testModel}}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		result, err := manager.Run(t.Context(), "plan", "find the parser")
 		// then
@@ -497,9 +592,9 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("returns the model's error", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, errorReply)
+		model, _ := newModelServer(t, errorReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		result, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -512,11 +607,10 @@ func TestManagerRun(t *testing.T) {
 		var calls []map[string]any
 
 		model, _ := newModelServer(t, toolCallReply)
-		child, err := agent.New(t.Context(), agent.Config{Model: "test", MaxIterations: 2}, model)
-		require.NoError(t, err)
+		agentCfg := agent.Config{Model: testModel, MaxIterations: 2}
 
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: newEchoToolBox(t, &calls)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agentCfg, ToolBox: newEchoToolBox(t, &calls)}))
 		// when
 		result, err := manager.Run(t.Context(), "explore", "say hi")
 		// then
@@ -534,17 +628,16 @@ func TestManagerRun(t *testing.T) {
 		)
 
 		model, _ := newModelServer(t, toolCallReply)
-		child, err := agent.New(t.Context(), agent.Config{Model: "test", MaxIterations: 1}, model)
-		require.NoError(t, err)
+		agentCfg := agent.Config{Model: testModel, MaxIterations: 1}
 
 		manager := NewManager()
 		manager.SetDebugger(func(_ string, messages []llm.Message, err error) {
 			debugged = messages
 			debuggedErr = err
 		})
-		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", Agent: child, ToolBox: newEchoToolBox(t, &calls)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", LLM: model, Agent: agentCfg, ToolBox: newEchoToolBox(t, &calls)}))
 		// when
-		_, err = manager.Run(t.Context(), "explore", "say hi")
+		_, err := manager.Run(t.Context(), "explore", "say hi")
 		// then
 		require.ErrorIs(t, err, agent.ErrMaxIterations)
 		expected := []chatMessage{
@@ -564,13 +657,13 @@ func TestManagerRun(t *testing.T) {
 			debuggedErr error
 		)
 
-		child, _ := newChild(t, errorReply)
+		model, _ := newModelServer(t, errorReply)
 		manager := NewManager()
 		manager.SetDebugger(func(_ string, messages []llm.Message, err error) {
 			debugged = messages
 			debuggedErr = err
 		})
-		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", Prompt: "You explore code.", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -583,77 +676,132 @@ func TestManagerRun(t *testing.T) {
 		assert.ErrorContains(t, debuggedErr, "boom")
 	})
 
-	t.Run("refuses a second run of the same agent while the first is in progress", func(t *testing.T) {
-		// given
-		var nestedErr error
+	t.Run("returns the error and reports nothing when the agent cannot be created", func(t *testing.T) {
+		model, _ := newModelServer(t, answerReply)
 
-		child, _ := newChild(t, toolCallReply, answerReply)
-		manager := NewManager()
-		toolBox := tools.NewToolBox()
-		echoTool := llm.Tool{Name: "echo", Schema: tools.NewObjectBuilder().Build()}
-		require.NoError(t, toolBox.Add(echoTool, func(ctx context.Context, _ map[string]any) (string, error) {
-			_, nestedErr = manager.Run(ctx, "explore", "find the lexer")
-			return "echoed", nil
-		}))
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: toolBox}))
-		// when
-		result, err := manager.Run(t.Context(), "explore", "find the parser")
-		// then
-		require.NoError(t, err)
-		assert.Equal(t, "the answer", result)
-		assert.ErrorIs(t, nestedErr, ErrAgentBusy)
+		tests := map[string]struct {
+			cfg      Config
+			expected error
+		}{
+			"no LLM": {
+				cfg:      Config{Name: "explore", Agent: agent.Config{Model: testModel}},
+				expected: agent.ErrNoLLM,
+			},
+			"no model": {
+				cfg:      Config{Name: "explore", LLM: model},
+				expected: llm.ErrMissingModel,
+			},
+		}
+
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				// given
+				feedback := &recordingFeedback{}
+				manager := NewManager()
+				manager.SetFeedback(feedback)
+				require.NoError(t, manager.Register(tt.cfg))
+				// when
+				result, err := manager.Run(t.Context(), "explore", "find the parser")
+				// then
+				assert.ErrorIs(t, err, tt.expected)
+				assert.Empty(t, result)
+				events, _ := feedback.recorded()
+				assert.Empty(t, events)
+			})
+		}
 	})
 
-	t.Run("refuses a run of another name on the same agent while the first is in progress", func(t *testing.T) {
+	t.Run("runs the same agent several times at the same time", func(t *testing.T) {
 		// given
-		var nestedErr error
-
-		child, _ := newChild(t, toolCallReply, answerReply)
+		model, _ := newModelServer(t, toolCallReply, toolCallReply, answerReply)
 		manager := NewManager()
-		toolBox := tools.NewToolBox()
-		echoTool := llm.Tool{Name: "echo", Schema: tools.NewObjectBuilder().Build()}
-		require.NoError(t, toolBox.Add(echoTool, func(ctx context.Context, _ map[string]any) (string, error) {
-			_, nestedErr = manager.Run(ctx, "review", "review the parser")
-			return "echoed", nil
-		}))
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: toolBox}))
-		require.NoError(t, manager.Register(Config{Name: "review", Agent: child}))
+		toolBox := newMeetingToolBox(t, 2)
+		require.NoError(t, manager.Register(Config{Name: "review", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox}))
 		// when
-		result, err := manager.Run(t.Context(), "explore", "find the parser")
+		result, errs := runAtTheSameTime(t, manager, "review", "review the parser", "review the lexer")
 		// then
-		require.NoError(t, err)
-		assert.Equal(t, "the answer", result)
-		assert.ErrorIs(t, nestedErr, ErrAgentBusy)
+		assert.Equal(t, []error{nil, nil}, errs)
+		assert.Equal(t, []string{"the answer", "the answer"}, result)
 	})
 
-	t.Run("refuses a run of a name registered again while its first run is in progress", func(t *testing.T) {
+	t.Run("keeps the skill tools of a run when another run of the same agent ends", func(t *testing.T) {
 		// given
-		var registerErr, nestedErr error
-
-		child, _ := newChild(t, toolCallReply, answerReply)
+		loadSkillReply := `{"message":{"content":"","tool_calls":[{"function":{"name":"skill_load","arguments":{"skill_name":"notes"}}}]},"done":true}`
+		model, server := newModelServer(t, toolCallReply, answerReply, loadSkillReply, answerReply)
 		manager := NewManager()
 		toolBox := tools.NewToolBox()
 		echoTool := llm.Tool{Name: "echo", Schema: tools.NewObjectBuilder().Build()}
+
+		var nestedErr error
+
 		require.NoError(t, toolBox.Add(echoTool, func(ctx context.Context, _ map[string]any) (string, error) {
-			registerErr = manager.Register(Config{Name: "explore", Agent: child})
-			_, nestedErr = manager.Run(ctx, "explore", "find the lexer")
+			_, nestedErr = manager.Run(ctx, "review", "review the lexer")
 			return "echoed", nil
 		}))
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: toolBox}))
+		require.NoError(t, manager.Register(Config{Name: "review", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox, Skills: newNotesSkills(t)}))
 		// when
-		result, err := manager.Run(t.Context(), "explore", "find the parser")
+		_, err := manager.Run(t.Context(), "review", "review the parser")
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, "the answer", result)
-		require.NoError(t, registerErr)
-		assert.ErrorIs(t, nestedErr, ErrAgentBusy)
+		require.NoError(t, nestedErr)
+		requests := server.chatRequests()
+		require.Len(t, requests, 4)
+		result := requests[3].Messages[len(requests[3].Messages)-1]
+		assert.Equal(t, "tool", result.Role)
+		assert.Contains(t, result.Content, "Write it down.")
+	})
+
+	t.Run("tags all the events of a run with one ID, different for each run", func(t *testing.T) {
+		// given
+		var calls []map[string]any
+
+		model, _ := newModelServer(t, toolCallReply, answerReply, toolCallReply, answerReply)
+		feedback := &recordingFeedback{}
+		manager := NewManager()
+		manager.SetFeedback(feedback)
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: newEchoToolBox(t, &calls)}))
+		_, err := manager.Run(t.Context(), "explore", "say hi")
+		require.NoError(t, err)
+		// when
+		_, err = manager.Run(t.Context(), "explore", "say hi")
+		// then
+		require.NoError(t, err)
+		result := feedback.recordedSessionIDs()
+		require.Len(t, result, 10)
+		firstRun, secondRun := result[0], result[5]
+		assert.NotEmpty(t, firstRun)
+		assert.NotEmpty(t, secondRun)
+		assert.NotEqual(t, firstRun, secondRun)
+		expected := append(slices.Repeat([]string{firstRun}, 5), slices.Repeat([]string{secondRun}, 5)...)
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("applies the ToolBox's interceptor to the child's tool calls", func(t *testing.T) {
+		// given
+		var calls []map[string]any
+
+		model, server := newModelServer(t, toolCallReply, answerReply)
+		toolBox := newEchoToolBox(t, &calls)
+		toolBox.SetInterceptor(func(context.Context, llm.ToolCall) error { return errors.New("not allowed") })
+
+		manager := NewManager()
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox}))
+		// when
+		_, err := manager.Run(t.Context(), "explore", "say hi")
+		// then
+		require.NoError(t, err)
+		assert.Empty(t, calls)
+		requests := server.chatRequests()
+		require.Len(t, requests, 2)
+		result := requests[1].Messages[len(requests[1].Messages)-1]
+		assert.Contains(t, result.Content, "not allowed")
 	})
 
 	t.Run("stops the child when the context is cancelled", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		// when
@@ -666,11 +814,11 @@ func TestManagerRun(t *testing.T) {
 	t.Run("reports the run's start, tool calls, token usage and end to the feedback", func(t *testing.T) {
 		// given
 		var calls []map[string]any
-		child, _ := newChild(t, toolCallReply, answerReply)
+		model, _ := newModelServer(t, toolCallReply, answerReply)
 		feedback := &recordingFeedback{}
 		manager := NewManager()
 		manager.SetFeedback(feedback)
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: newEchoToolBox(t, &calls)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: newEchoToolBox(t, &calls)}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "say hi")
 		// then
@@ -692,11 +840,11 @@ func TestManagerRun(t *testing.T) {
 		cachedToolCallReply := `{"message":{"content":"","tool_calls":[{"function":{"name":"echo","arguments":{"text":"hi"}}}]},"done":true,"prompt_eval_count":10,"prompt_eval_cached_count":4,"eval_count":5}`
 		cachedAnswerReply := `{"message":{"content":"the answer"},"done":true,"prompt_eval_count":20,"prompt_eval_cached_count":8,"eval_count":10}`
 		var calls []map[string]any
-		child, _ := newChild(t, cachedToolCallReply, cachedAnswerReply)
+		model, _ := newModelServer(t, cachedToolCallReply, cachedAnswerReply)
 		feedback := &recordingFeedback{}
 		manager := NewManager()
 		manager.SetFeedback(feedback)
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: newEchoToolBox(t, &calls)}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: newEchoToolBox(t, &calls)}))
 		expected := []int{4, 8}
 		// when
 		_, err := manager.Run(t.Context(), "explore", "say hi")
@@ -707,11 +855,11 @@ func TestManagerRun(t *testing.T) {
 
 	t.Run("reports the child's error as the end of a failed run", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, errorReply)
+		model, _ := newModelServer(t, errorReply)
 		feedback := &recordingFeedback{}
 		manager := NewManager()
 		manager.SetFeedback(feedback)
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		_, err := manager.Run(t.Context(), "explore", "find the parser")
 		// then
@@ -742,14 +890,14 @@ func TestManagerRun(t *testing.T) {
 				// given
 				var debugged []string
 
-				child, _ := newChild(t, answerReply)
+				model, _ := newModelServer(t, answerReply)
 				feedback := &recordingFeedback{}
 				manager := NewManager()
 				manager.SetFeedback(feedback)
 				manager.SetDebugger(func(agentName string, _ []llm.Message, _ error) {
 					debugged = append(debugged, agentName)
 				})
-				require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+				require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 				// when
 				_, err := manager.Run(t.Context(), tt.name, tt.prompt)
 				// then
@@ -765,13 +913,13 @@ func TestManagerRun(t *testing.T) {
 	t.Run("tags the events with the name the run was started with", func(t *testing.T) {
 		// given
 		var calls []map[string]any
-		child, _ := newChild(t, toolCallReply, answerReply, toolCallReply, answerReply)
+		model, _ := newModelServer(t, toolCallReply, answerReply, toolCallReply, answerReply)
 		toolBox := newEchoToolBox(t, &calls)
 		feedback := &recordingFeedback{}
 		manager := NewManager()
 		manager.SetFeedback(feedback)
-		require.NoError(t, manager.Register(Config{Name: "review", Agent: child, ToolBox: toolBox}))
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child, ToolBox: toolBox}))
+		require.NoError(t, manager.Register(Config{Name: "review", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox}))
 		_, err := manager.Run(t.Context(), "review", "say hi")
 		require.NoError(t, err)
 		// when
@@ -798,11 +946,11 @@ func TestManagerRun(t *testing.T) {
 func TestManagerSetFeedback(t *testing.T) {
 	t.Run("removes the feedback when given nil", func(t *testing.T) {
 		// given
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		feedback := &recordingFeedback{}
 		manager := NewManager()
 		manager.SetFeedback(feedback)
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		manager.SetFeedback(nil)
 		// then
@@ -818,12 +966,12 @@ func TestManagerSetDebugger(t *testing.T) {
 		// given
 		var debugged []string
 
-		child, _ := newChild(t, answerReply)
+		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
 		manager.SetDebugger(func(agentName string, _ []llm.Message, _ error) {
 			debugged = append(debugged, agentName)
 		})
-		require.NoError(t, manager.Register(Config{Name: "explore", Agent: child}))
+		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}}))
 		// when
 		manager.SetDebugger(nil)
 		// then
@@ -839,13 +987,8 @@ func TestManagerConcurrentUse(t *testing.T) {
 		model, _ := newModelServer(t, answerReply)
 		manager := NewManager()
 		names := make([]string, 8)
-		children := make(map[string]*agent.Agent, len(names))
 		for i := range names {
-			child, err := agent.New(t.Context(), agent.Config{Model: "test"}, model)
-			require.NoError(t, err)
-
 			names[i] = fmt.Sprintf("agent-%d", i)
-			children[names[i]] = child
 		}
 		// when
 		var group sync.WaitGroup
@@ -854,7 +997,7 @@ func TestManagerConcurrentUse(t *testing.T) {
 
 			go func() {
 				defer group.Done()
-				assert.NoError(t, manager.Register(Config{Name: name, Agent: children[name]}))
+				assert.NoError(t, manager.Register(Config{Name: name, LLM: model, Agent: agent.Config{Model: testModel}}))
 			}()
 
 			go func() {
