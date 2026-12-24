@@ -782,7 +782,7 @@ func TestManagerRun(t *testing.T) {
 
 		model, server := newModelServer(t, toolCallReply, answerReply)
 		toolBox := newEchoToolBox(t, &calls)
-		toolBox.SetInterceptor(func(context.Context, llm.ToolCall) error { return errors.New("not allowed") })
+		toolBox.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error { return errors.New("not allowed") })
 
 		manager := NewManager()
 		require.NoError(t, manager.Register(Config{Name: "explore", LLM: model, Agent: agent.Config{Model: testModel}, ToolBox: toolBox}))

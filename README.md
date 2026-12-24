@@ -267,7 +267,7 @@ The agent does this loop for you, so you need it only when you use `llm` without
 
 - `ObjectBuilder` builds the JSON Schema, with nested objects and arrays to any depth.
 - `Arguments` returns an error when an argument is missing or has the wrong type. The agent sends that error to the model, which can then correct the call.
-- `SetInterceptor` sets a function that runs before every tool call, including the calls to MCP and pack tools. Use it to ask for approval or to keep an audit trail.
+- `SetInterceptor` sets a function that runs before every tool call, including the calls to MCP and pack tools. It gets the tool's definition and the call. Use it to ask for approval or to keep an audit trail.
 
 ### `mcp`
 

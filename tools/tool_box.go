@@ -23,11 +23,12 @@ const MaxToolNameLength = 64
 type Handler func(context.Context, map[string]any) (string, error)
 
 // Interceptor decides whether a tool call may run. [ToolBox.Execute] calls it
-// after finding the tool and before the [Handler] runs, with the same context
-// and the call the model made. Returning an error blocks the call. It must not
-// modify the call's arguments. Several calls can run at the same time, so it
-// must be safe for concurrent use.
-type Interceptor func(context.Context, llm.ToolCall) error
+// after finding the tool and before the [Handler] runs, with the same context,
+// the definition of the tool that will run and the call the model made.
+// Returning an error blocks the call. It must not modify the tool's schema or
+// the call's arguments. Several calls can run at the same time, so it must be
+// safe for concurrent use.
+type Interceptor func(ctx context.Context, tool llm.Tool, call llm.ToolCall) error
 
 // ToolBox pairs [llm.Tool] definitions with the handlers that run them.
 // [ToolBox.Add] registers a tool, replacing one of the same name, and
@@ -213,7 +214,7 @@ func (tb *ToolBox) Execute(ctx context.Context, call llm.ToolCall) (*llm.ToolMes
 	}
 
 	if interceptor != nil {
-		if err := interceptor(ctx, call); err != nil {
+		if err := interceptor(ctx, e.tool, call); err != nil {
 			return nil, fmt.Errorf("tool call %s blocked: %w", call.Name, err)
 		}
 	}

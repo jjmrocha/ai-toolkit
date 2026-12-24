@@ -113,12 +113,31 @@ func TestToolBoxClone(t *testing.T) {
 		errBlocked := errors.New("blocked")
 		toolBox := NewToolBox()
 		require.NoError(t, toolBox.Add(llm.Tool{Name: "read_file"}, noopHandler))
-		toolBox.SetInterceptor(func(context.Context, llm.ToolCall) error { return errBlocked })
+		toolBox.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error { return errBlocked })
 		// when
 		result := toolBox.Clone()
 		// then
 		_, err := result.Execute(t.Context(), llm.ToolCall{ID: "call-1", Name: "read_file"})
 		assert.ErrorIs(t, err, errBlocked)
+	})
+
+	t.Run("gives the interceptor the definition of a tool added to the copy", func(t *testing.T) {
+		// given
+		var result llm.Tool
+
+		toolBox := NewToolBox()
+		toolBox.SetInterceptor(func(_ context.Context, tool llm.Tool, _ llm.ToolCall) error {
+			result = tool
+			return nil
+		})
+		expected := llm.Tool{Name: "skill_load", Description: "Load a skill"}
+		clone := toolBox.Clone()
+		require.NoError(t, clone.Add(expected, noopHandler))
+		// when
+		_, err := clone.Execute(t.Context(), llm.ToolCall{ID: "call-1", Name: "skill_load"})
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
 	})
 
 	t.Run("keeps later changes in one box out of the other", func(t *testing.T) {
@@ -484,13 +503,17 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 		// given
 		box := NewToolBox()
 		handlerRan := false
-		require.NoError(t, box.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) {
+		expectedTool := llm.Tool{Name: "echo", Description: "Repeats the city"}
+		require.NoError(t, box.Add(expectedTool, func(context.Context, map[string]any) (string, error) {
 			handlerRan = true
 			return "allowed", nil
 		}))
-		var seen llm.ToolCall
-		box.SetInterceptor(func(_ context.Context, call llm.ToolCall) error {
-			seen = call
+		var (
+			seenTool llm.Tool
+			seen     llm.ToolCall
+		)
+		box.SetInterceptor(func(_ context.Context, tool llm.Tool, call llm.ToolCall) error {
+			seenTool, seen = tool, call
 			return nil
 		})
 		expected := llm.ToolCall{ID: "call_1", Name: "echo", Arguments: map[string]any{"city": "Braga"}}
@@ -501,6 +524,7 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 		require.NotNil(t, result)
 		assert.Equal(t, "allowed", result.Content)
 		assert.True(t, handlerRan)
+		assert.Equal(t, expectedTool, seenTool)
 		assert.Equal(t, expected, seen)
 	})
 
@@ -513,7 +537,7 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 			return "ok", nil
 		}))
 		expectedErr := errors.New("blocked by policy")
-		box.SetInterceptor(func(context.Context, llm.ToolCall) error {
+		box.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error {
 			return expectedErr
 		})
 		// when
@@ -533,7 +557,7 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 			return "written", nil
 		}))
 		ctx, cancel := context.WithCancel(t.Context())
-		box.SetInterceptor(func(context.Context, llm.ToolCall) error {
+		box.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error {
 			cancel()
 			return nil
 		})
@@ -549,7 +573,7 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 		// given
 		box := NewToolBox()
 		intercepted := false
-		box.SetInterceptor(func(context.Context, llm.ToolCall) error {
+		box.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error {
 			intercepted = true
 			return nil
 		})
@@ -567,7 +591,7 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 		require.NoError(t, box.Add(llm.Tool{Name: "echo"}, func(context.Context, map[string]any) (string, error) {
 			return "cleared", nil
 		}))
-		box.SetInterceptor(func(context.Context, llm.ToolCall) error {
+		box.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error {
 			return errors.New("blocked by policy")
 		})
 		box.SetInterceptor(nil)
@@ -590,7 +614,7 @@ func TestToolBoxSetInterceptor(t *testing.T) {
 		// when
 		for range goroutines {
 			wg.Go(func() {
-				box.SetInterceptor(func(context.Context, llm.ToolCall) error { return nil })
+				box.SetInterceptor(func(context.Context, llm.Tool, llm.ToolCall) error { return nil })
 			})
 			wg.Go(func() {
 				_, _ = box.Execute(t.Context(), llm.ToolCall{Name: "stable"})
