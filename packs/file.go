@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jjmrocha/ai-toolkit/internal/search"
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -72,6 +73,7 @@ type FileConfig struct {
 
 type filePack struct {
 	registeredTools
+	mu       sync.RWMutex
 	root     *os.Root
 	path     string
 	readOnly bool
@@ -130,6 +132,10 @@ func (p *filePack) Close() error {
 // "file_search" returns paths relative to the folder, ready for "file_read",
 // skips binary files, and returns at most 100 matches unless the call asks for
 // more, marking a result it cut short.
+//
+// The tools can run at the same time. Edits of one file are all kept, and
+// "file_read" and "file_search" never see a half-written file. This does not
+// cover changes made outside the pack, or by another pack on the same folder.
 func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 	absPath, err := filepath.Abs(cfg.Path)
 	if err != nil {
@@ -314,6 +320,9 @@ func (p *filePack) readFile(_ context.Context, args map[string]any) (string, err
 		return "", err
 	}
 
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+
 	file, err := p.root.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("reading %q: %w", path, err)
@@ -341,6 +350,9 @@ func (p *filePack) writeFile(_ context.Context, args map[string]any) (string, er
 	if err != nil {
 		return "", err
 	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
 	if err = p.root.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("writing %q: %w", path, err)
@@ -370,6 +382,9 @@ func (p *filePack) editFile(_ context.Context, args map[string]any) (string, err
 	if err != nil {
 		return "", err
 	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
 	content, err := p.root.ReadFile(path)
 	if err != nil {
@@ -500,6 +515,9 @@ func (p *filePack) searchFiles(ctx context.Context, args map[string]any) (string
 		return "", err
 	}
 
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+
 	folder, err := p.root.OpenRoot(path)
 	if err != nil {
 		return "", fmt.Errorf("searching %q: %w", path, err)
@@ -566,6 +584,9 @@ func (p *filePack) deleteFile(_ context.Context, args map[string]any) (string, e
 	if err != nil {
 		return "", err
 	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
 	if err = p.root.Remove(path); err != nil {
 		return "", fmt.Errorf("deleting %q: %w", path, err)

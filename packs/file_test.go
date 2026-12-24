@@ -1,9 +1,11 @@
 package packs
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -115,12 +117,23 @@ func rootWith(t *testing.T, files map[string]string) string {
 func runFileTool(t *testing.T, root string, name string, args map[string]any) (string, error) {
 	t.Helper()
 
+	return executeFileTool(t, fileToolBox(t, root), name, args)
+}
+
+func fileToolBox(t *testing.T, root string) *tools.ToolBox {
+	t.Helper()
+
 	toolBox := tools.NewToolBox()
 
 	pack, err := FileTools(toolBox, FileConfig{Path: root})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = pack.Close() })
 
-	defer func() { _ = pack.Close() }()
+	return toolBox
+}
+
+func executeFileTool(t *testing.T, toolBox *tools.ToolBox, name string, args map[string]any) (string, error) {
+	t.Helper()
 
 	call := llm.ToolCall{ID: "call-1", Name: defaultToolPrefix + "_" + name, Arguments: args}
 
@@ -517,6 +530,53 @@ func TestFileWriteTool(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("never shows a half-written file to a read or a search", func(t *testing.T) {
+		testCases := []struct {
+			name string
+			tool string
+			args map[string]any
+		}{
+			{name: "read", tool: readToolName, args: map[string]any{"path": "notes.md"}},
+			{name: "search", tool: searchToolName, args: map[string]any{patternArg: "last line"}},
+		}
+
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				// given
+				const rounds = 200
+
+				content := strings.Repeat("a line of notes\n", 1000) + "last line\n"
+				toolBox := fileToolBox(t, rootWith(t, map[string]string{"notes.md": content}))
+				expected, err := executeFileTool(t, toolBox, tc.tool, tc.args)
+				require.NoError(t, err)
+
+				halfWritten := 0
+
+				var wg sync.WaitGroup
+				// when
+				wg.Go(func() {
+					for range rounds {
+						_, err := executeFileTool(t, toolBox, writeToolName, map[string]any{"path": "notes.md", "content": content})
+						assert.NoError(t, err)
+					}
+				})
+				wg.Go(func() {
+					for range rounds {
+						result, err := executeFileTool(t, toolBox, tc.tool, tc.args)
+						assert.NoError(t, err)
+
+						if result != expected {
+							halfWritten++
+						}
+					}
+				})
+				wg.Wait()
+				// then
+				assert.Zero(t, halfWritten)
+			})
+		}
+	})
 }
 
 func TestFileEditTool(t *testing.T) {
@@ -617,6 +677,38 @@ func TestFileEditTool(t *testing.T) {
 		_, err := runFileTool(t, root, editToolName, args)
 		// then
 		require.Error(t, err)
+	})
+
+	t.Run("keeps every edit of one file when they run at the same time", func(t *testing.T) {
+		// given
+		const edits = 50
+
+		var before, expected strings.Builder
+
+		for i := range edits {
+			fmt.Fprintf(&before, "task %02d: open\n", i)
+			fmt.Fprintf(&expected, "task %02d: done\n", i)
+		}
+
+		root := rootWith(t, map[string]string{"tasks.md": before.String()})
+		toolBox := fileToolBox(t, root)
+
+		var wg sync.WaitGroup
+		// when
+		for i := range edits {
+			wg.Go(func() {
+				task := fmt.Sprintf("task %02d: ", i)
+				args := map[string]any{"path": "tasks.md", "old_string": task + "open", "new_string": task + "done"}
+				_, err := executeFileTool(t, toolBox, editToolName, args)
+				assert.NoError(t, err)
+			})
+		}
+
+		wg.Wait()
+		// then
+		result, err := os.ReadFile(filepath.Join(root, "tasks.md"))
+		require.NoError(t, err)
+		assert.Equal(t, expected.String(), string(result))
 	})
 }
 
