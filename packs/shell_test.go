@@ -163,14 +163,15 @@ func TestShellRunTool(t *testing.T) {
 		assert.Contains(t, result, "shell_test.go")
 	})
 
-	t.Run("reports a timeout without failing", func(t *testing.T) {
+	t.Run("reports a timeout, with the output so far, without failing", func(t *testing.T) {
 		// given
-		args := map[string]any{"command": "sleep 5", "timeout_ms": float64(200)}
+		args := map[string]any{"command": "echo building; sleep 5", "timeout_ms": float64(500)}
 		// when
 		result, err := runShellTool(t, args)
 		// then
 		require.NoError(t, err)
-		expected := "timed out after 200 ms, retry with a larger timeout_ms if the command needs longer"
+		expected := "timed out after 500 ms, retry with a larger timeout_ms if the command needs longer\n" +
+			"exit status: -1\n<output>\nbuilding\n</output>"
 		assert.Equal(t, expected, result)
 	})
 

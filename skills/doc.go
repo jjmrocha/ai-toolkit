@@ -11,7 +11,8 @@
 // one and returns its output.
 //
 // A script run by "skill_execute_file" is stopped after two minutes, unless the
-// caller's context already has a deadline, which is kept.
+// caller's context already has a deadline, which is kept. A script stopped after
+// two minutes returns its output so far.
 //
 // A skill folder is trusted input, like an MCP server command: what
 // "skill_execute_file" runs has the program's authority over the filesystem. It

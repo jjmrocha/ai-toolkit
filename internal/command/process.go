@@ -44,6 +44,9 @@ type ProcessConfig struct {
 	// AllowInput gives the process a stdin for [Process.Write]. Without it, stdin
 	// is the null device, so a read sees end of input at once.
 	AllowInput bool
+	// MaxLineBytes splits a longer line into pieces of this size on
+	// [Process.Output], so one line cannot fill the memory. Zero means no limit.
+	MaxLineBytes int
 	// OnExit is called when the process exits, if not nil.
 	OnExit ExitNotification
 }
@@ -112,7 +115,7 @@ func NewProcess(cfg ProcessConfig) (*Process, error) {
 	}
 
 	go p.reap(cfg.OnExit)
-	go p.readLoop(reader)
+	go p.readLoop(reader, cfg.MaxLineBytes)
 
 	if stdin != nil {
 		go p.writeLoop(stdin)
@@ -148,7 +151,7 @@ func (p *Process) writeLoop(stdin io.WriteCloser) {
 	}
 }
 
-func (p *Process) readLoop(stdout io.ReadCloser) {
+func (p *Process) readLoop(stdout io.ReadCloser, maxLineBytes int) {
 	defer func() {
 		_ = stdout.Close()
 		close(p.incoming)
@@ -157,6 +160,7 @@ func (p *Process) readLoop(stdout io.ReadCloser) {
 	scanner := bufio.NewScanner(stdout)
 	buffer := make([]byte, 0, initialLineBytes)
 	scanner.Buffer(buffer, math.MaxInt)
+	scanner.Split(splitLines(maxLineBytes))
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -169,6 +173,19 @@ func (p *Process) readLoop(stdout io.ReadCloser) {
 	}
 
 	go p.Close()
+}
+
+func splitLines(maxBytes int) bufio.SplitFunc {
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, line, err := bufio.ScanLines(data, atEOF)
+
+		tooLong := len(line) > maxBytes || (advance == 0 && len(data) > maxBytes)
+		if maxBytes > 0 && tooLong {
+			return maxBytes, data[:maxBytes], nil
+		}
+
+		return advance, line, err
+	}
 }
 
 // Close stops the process and releases everything [NewProcess] started. An
@@ -247,8 +264,9 @@ func (p *Process) Write(ctx context.Context, msg string) error {
 	}
 }
 
-// Output returns the channel of output lines, without newlines. It is closed
-// when the output ends.
+// Output returns the channel of output lines, without newlines. A line longer than
+// [ProcessConfig.MaxLineBytes] arrives in pieces. The channel is closed when the
+// output ends.
 func (p *Process) Output() <-chan string {
 	return p.incoming
 }

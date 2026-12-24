@@ -26,6 +26,16 @@ func lastTurnStart(messages []llm.Message) int {
 	return len(messages) - 1
 }
 
+func lastReply(messages []llm.Message) (llm.AssistantMessage, bool) {
+	for _, msg := range slices.Backward(messages) {
+		if reply, ok := msg.(llm.AssistantMessage); ok {
+			return reply, true
+		}
+	}
+
+	return llm.AssistantMessage{}, false
+}
+
 func renderConversation(messages []llm.Message) string {
 	var b strings.Builder
 

@@ -478,12 +478,12 @@ func TestExecuteFileTool(t *testing.T) {
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
-	t.Run("reports a script stopped by the default timeout", func(t *testing.T) {
+	t.Run("reports a script stopped by the default timeout, with its output so far", func(t *testing.T) {
 		// given
 		path := writeSkill(t, validSkill)
-		writeExecutable(t, path, "sleep.sh", "#!/bin/sh\nsleep 30\n")
+		writeExecutable(t, path, "sleep.sh", "#!/bin/sh\necho building\nsleep 30\n")
 		collection := collectionWith(t, path)
-		collection.executeTimeout = 50 * time.Millisecond
+		collection.executeTimeout = 500 * time.Millisecond
 		// when
 		result, err := executeTool(t, collection, executeFileToolName, map[string]any{
 			"skill_name": "git-release",
@@ -491,7 +491,7 @@ func TestExecuteFileTool(t *testing.T) {
 		})
 		// then
 		require.NoError(t, err)
-		expected := "timed out after 50 ms"
+		expected := "timed out after 500 ms\nexit status: -1\n<output>\nbuilding\n</output>"
 		assert.Equal(t, expected, result)
 	})
 

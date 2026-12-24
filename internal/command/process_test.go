@@ -123,6 +123,25 @@ func TestProcessOutput(t *testing.T) {
 		assert.Len(t, result[0], size)
 	})
 
+	t.Run("splits a line longer than MaxLineBytes", func(t *testing.T) {
+		// given
+		p, err := NewProcess(ProcessConfig{
+			Path:         "sh",
+			Args:         []string{"-c", "echo abcd; echo abcdefghij; echo; echo xy"},
+			MaxLineBytes: 4,
+		})
+		require.NoError(t, err)
+		t.Cleanup(p.Close)
+		// when
+		var result []string
+		for line := range p.Output() {
+			result = append(result, line)
+		}
+		// then
+		expected := []string{"abcd", "abcd", "efgh", "ij", "", "xy"}
+		assert.Equal(t, expected, result)
+	})
+
 	t.Run("closes the channel once the process exits", func(t *testing.T) {
 		// given
 		p := startProcess(t, "sh", "-c", "exit 0")

@@ -51,8 +51,9 @@ func (p *shellPack) Instructions() *mcp.Instruction {
 //
 // The call picks the working directory and a timeout of up to ten minutes, two
 // by default. A command that runs past its timeout is stopped and the model is
-// told so; that is not an error. Output is capped at 1 MiB, after which the
-// command is stopped and the result marked truncated.
+// told so, with the output so far; that is not an error. A command is stopped once
+// its output passes 1 MiB, and the result is marked truncated. The output kept can
+// reach 2 MiB.
 func ShellTools(m *tools.ToolBox) (ToolPack, error) {
 	tool := llm.Tool{
 		Name: shellToolName,
@@ -108,7 +109,7 @@ func runShellCommand(ctx context.Context, args map[string]any) (string, error) {
 	})
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return renderShellTimeout(timeout), nil
+			return renderShellTimeout(timeout) + "\n" + result.String(), nil
 		}
 
 		return "", fmt.Errorf("executing %q: %w", commandLine, err)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -142,6 +143,22 @@ func TestRun(t *testing.T) {
 		assert.Less(t, time.Since(start), 10*time.Second)
 	})
 
+	t.Run("bounds the output of a command that writes one long line", func(t *testing.T) {
+		// given
+		cfg := RunConfig{
+			Path:           "sh",
+			Args:           []string{"-c", "head -c 100000 /dev/zero | tr '\\0' x"},
+			MaxOutputBytes: 1000,
+		}
+		// when
+		result, err := Run(t.Context(), cfg)
+		// then
+		require.NoError(t, err)
+		expected := []string{strings.Repeat("x", 1000)}
+		assert.Equal(t, expected, result.Output)
+		assert.True(t, result.Truncated)
+	})
+
 	t.Run("runs the command in Dir", func(t *testing.T) {
 		// given
 		dir := t.TempDir()
@@ -173,6 +190,19 @@ func TestRun(t *testing.T) {
 		_, err := Run(ctx, cfg)
 		// then
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("returns the output collected before the context is done", func(t *testing.T) {
+		// given
+		cfg := RunConfig{Path: "sh", Args: []string{"-c", "echo building; sleep 30"}}
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		// when
+		result, err := Run(ctx, cfg)
+		// then
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		expected := &RunResult{ExitCode: -1, Output: []string{"building"}}
+		assert.Equal(t, expected, result)
 	})
 
 	t.Run("returns at once when the context is done while a child holds the output", func(t *testing.T) {

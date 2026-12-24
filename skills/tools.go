@@ -158,7 +158,7 @@ func (c *Collection) executeSkillFile(ctx context.Context, args map[string]any) 
 	})
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return renderExecuteTimeout(c.executeTimeout), nil
+			return renderExecuteTimeout(c.executeTimeout) + "\n" + result.String(), nil
 		}
 
 		return "", fmt.Errorf("executing %q from skill %q: %w", scriptPath, s.name, hidePath(err))

@@ -362,6 +362,18 @@ func TestModelInfo(t *testing.T) {
 		// then
 		assert.Equal(t, expected, result)
 	})
+
+	t.Run("keeps the agent's efforts when the caller changes the returned ones", func(t *testing.T) {
+		// given
+		info := &llm.ModelInfo{Capabilities: llm.Capabilities{Efforts: []llm.Effort{llm.EffortOff, llm.EffortMax}}}
+		agt := agentWithLLM(t, &fakeLLM{info: info}, &recordingFeedback{}, Config{})
+		agt.ModelInfo().Capabilities.Efforts[0] = llm.EffortLow
+		// when
+		result := agt.ModelInfo()
+		// then
+		expected := []llm.Effort{llm.EffortOff, llm.EffortMax}
+		assert.Equal(t, expected, result.Capabilities.Efforts)
+	})
 }
 
 func TestEffort(t *testing.T) {
@@ -1432,6 +1444,149 @@ func TestProcess(t *testing.T) {
 		// then
 		assert.Nil(t, result)
 		assert.ErrorContains(t, err, "boom")
+	})
+
+	t.Run("replaces a message whose first model call failed", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "Madrid"}}, chatErr: errors.New("service unavailable")}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		_, err := agt.Process(t.Context(), "What is the capital of Spain?")
+		require.Error(t, err)
+		fake.chatErr = nil
+		// when
+		_, err = agt.Process(t.Context(), "What is the capital of Spain?")
+		// then
+		require.NoError(t, err)
+		expected := []llm.Message{
+			llm.SystemMessage{Content: "sys"},
+			llm.UserMessage{Content: "What is the capital of Spain?"},
+			llm.AssistantMessage{Content: "Madrid"},
+		}
+		assert.Equal(t, expected, agt.Messages())
+	})
+
+	t.Run("keeps a message whose first model call failed until the next one", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{chatErr: errors.New("service unavailable")}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		// when
+		_, err := agt.Process(t.Context(), "What is the capital of Spain?")
+		// then
+		require.Error(t, err)
+		expected := []llm.Message{
+			llm.SystemMessage{Content: "sys"},
+			llm.UserMessage{Content: "What is the capital of Spain?"},
+		}
+		assert.Equal(t, expected, agt.Messages())
+	})
+
+	t.Run("sends the failed message again when the input is empty", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "Madrid"}}, chatErr: errors.New("service unavailable")}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		_, err := agt.Process(t.Context(), "What is the capital of Spain?")
+		require.Error(t, err)
+		fake.chatErr = nil
+		// when
+		_, err = agt.Process(t.Context(), "")
+		// then
+		require.NoError(t, err)
+		expected := []llm.Message{
+			llm.SystemMessage{Content: "sys"},
+			llm.UserMessage{Content: "What is the capital of Spain?"},
+		}
+		assert.Equal(t, expected, fake.calls[0])
+	})
+
+	t.Run("keeps the round's messages when a later model call failed", func(t *testing.T) {
+		// given
+		reply := llm.AssistantMessage{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "deploy"}}}
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{&reply, {Content: "done"}}}
+		tb := tools.NewToolBox()
+		deploy := func(context.Context, map[string]any) (string, error) {
+			fake.chatErr = errors.New("service unavailable")
+			return "deployed", nil
+		}
+		require.NoError(t, tb.Add(llm.Tool{Name: "deploy"}, deploy))
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
+		_, err := agt.Process(t.Context(), "Deploy it")
+		require.Error(t, err)
+		fake.chatErr = nil
+		// when
+		_, err = agt.Process(t.Context(), "Is it deployed?")
+		// then
+		require.NoError(t, err)
+		expected := []llm.Message{
+			llm.SystemMessage{Content: "sys"},
+			llm.UserMessage{Content: "Deploy it"},
+			reply,
+			llm.ToolMessage{ToolCallID: "c1", ToolName: "deploy", Content: "deployed"},
+			llm.UserMessage{Content: "Is it deployed?"},
+			llm.AssistantMessage{Content: "done"},
+		}
+		assert.Equal(t, expected, agt.Messages())
+	})
+
+	for name, restart := range map[string]func(*Agent){
+		"StartSession": func(agt *Agent) { agt.StartSession(SessionConfig{Prompt: "sys"}) },
+		"ResetSession": func(agt *Agent) { _ = agt.ResetSession() },
+	} {
+		t.Run("keeps the system message after a failed call and "+name, func(t *testing.T) {
+			// given
+			fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: "hello"}}, chatErr: errors.New("service unavailable")}
+			agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+			agt.StartSession(SessionConfig{Prompt: "sys"})
+			_, err := agt.Process(t.Context(), "hi")
+			require.Error(t, err)
+			fake.chatErr = nil
+			restart(agt)
+			// when
+			_, err = agt.Process(t.Context(), "hi again")
+			// then
+			require.NoError(t, err)
+			expected := []llm.Message{
+				llm.SystemMessage{Content: "sys"},
+				llm.UserMessage{Content: "hi again"},
+			}
+			assert.Equal(t, expected, fake.calls[0])
+		})
+	}
+
+	t.Run("compacts after a round that failed past the threshold", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{
+				{Content: "a1", Stats: llm.Stats{TotalTokens: 100}},
+				{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "read"}}, Stats: llm.Stats{TotalTokens: 950}},
+				{Content: "SUMMARY"},
+				{Content: "done"},
+			},
+			info: &llm.ModelInfo{ContextSize: 1000},
+		}
+		tb := tools.NewToolBox()
+		read := func(context.Context, map[string]any) (string, error) {
+			fake.chatErr = errors.New("context length exceeded")
+			return "a long file", nil
+		}
+		require.NoError(t, tb.Add(llm.Tool{Name: "read"}, read))
+		agt := agentWithLLM(t, fake, fb, Config{CompactionThresholdPercent: 90})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
+		_, err := agt.Process(t.Context(), "u1")
+		require.NoError(t, err)
+		_, err = agt.Process(t.Context(), "u2")
+		require.Error(t, err)
+		fake.chatErr = nil
+		// when
+		result, err := agt.Process(t.Context(), "u3")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "done", result.Content)
+		assert.Contains(t, fb.events, "ContextCompacted")
 	})
 
 	t.Run("returns the reply that crosses the threshold without compacting", func(t *testing.T) {

@@ -28,15 +28,16 @@ type LLM interface {
 // conversation. It is not safe for concurrent use: serialize calls to its
 // methods.
 type Agent struct {
-	config    Config
-	llm       LLM
-	modelInfo llm.ModelInfo
-	effort    llm.Effort
-	toolBox   *tools.ToolBox
-	skills    *skills.Collection
-	feedback  Feedback
-	messages  []llm.Message
-	sessionID string
+	config     Config
+	llm        LLM
+	modelInfo  llm.ModelInfo
+	effort     llm.Effort
+	toolBox    *tools.ToolBox
+	skills     *skills.Collection
+	feedback   Feedback
+	messages   []llm.Message
+	unanswered bool
+	sessionID  string
 }
 
 // New creates an [Agent] that runs on client, usually an [llm.LLM], with
@@ -91,6 +92,7 @@ func lookupModel(ctx context.Context, client LLM, id string) (llm.ModelInfo, err
 // a new copy.
 func (a *Agent) ModelInfo() *llm.ModelInfo {
 	info := a.modelInfo
+	info.Capabilities.Efforts = slices.Clone(info.Capabilities.Efforts)
 
 	return &info
 }
@@ -156,6 +158,7 @@ func (a *Agent) StartSession(cfg SessionConfig) {
 	system := llm.SystemMessage{Content: prompt}
 	restored := restoredMessages(cfg.Messages)
 	a.messages = append([]llm.Message{system}, restored...)
+	a.unanswered = false
 
 	a.sessionID = cfg.ID
 	if a.sessionID == "" {
@@ -218,6 +221,7 @@ func (a *Agent) ResetSession() error {
 	}
 
 	a.messages = a.messages[:1]
+	a.unanswered = false
 	a.sessionID = token.New()
 	a.feedback.SessionReset()
 	return nil
@@ -280,16 +284,25 @@ func (a *Agent) SetFeedback(fb Feedback) {
 // model sees as tool error text.
 //
 // Before it appends the user message, Process summarizes the older turns, as
-// [Agent.CompactContext] does, when the previous round's final reply went past
-// Config.CompactionThresholdPercent of the context window of this round's model.
-// This round's model and effort write the summary. A failed compaction does not
-// stop the round.
+// [Agent.CompactContext] does, when the latest reply went past
+// Config.CompactionThresholdPercent of the context window of this round's model,
+// even if the round it belongs to failed. This round's model and effort write
+// the summary. A failed compaction does not stop the round.
 //
 // Process returns [ErrNoSession] if no session has been started,
 // [ErrMaxIterations] if it reaches Config.MaxIterations, or the model's error.
+//
+// When the round's first model call fails, the user message stays in the
+// conversation until the next Process call. A non-empty userInput then replaces
+// it, and an empty one sends it again. When a later model call fails, the round's
+// messages stay, because its tools have already run.
 func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error) {
 	if len(a.messages) == 0 {
 		return nil, ErrNoSession
+	}
+
+	if userInput != "" {
+		a.dropUnansweredMessage()
 	}
 
 	round := a.intercept(ctx, userInput)
@@ -298,6 +311,7 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 
 	if round.Text != "" {
 		a.messages = append(a.messages, llm.UserMessage{Content: round.Text})
+		a.unanswered = true
 	}
 
 	request := llm.ChatRequest{Model: round.Model, Effort: round.Effort, Tools: a.toolBox.Tools()}
@@ -320,6 +334,7 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		}
 
 		a.messages = append(a.messages, *response)
+		a.unanswered = false
 		a.reportReply(response)
 
 		if len(response.ToolCalls) == 0 {
@@ -335,9 +350,18 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 	}
 }
 
+func (a *Agent) dropUnansweredMessage() {
+	if !a.unanswered {
+		return
+	}
+
+	a.messages = a.messages[:len(a.messages)-1]
+	a.unanswered = false
+}
+
 func (a *Agent) compactIfNeeded(ctx context.Context, model string, effort llm.Effort) {
-	lastReply, ok := a.messages[len(a.messages)-1].(llm.AssistantMessage)
-	if !ok {
+	reply, found := lastReply(a.messages)
+	if !found {
 		return
 	}
 
@@ -353,7 +377,7 @@ func (a *Agent) compactIfNeeded(ctx context.Context, model string, effort llm.Ef
 	}
 
 	threshold := contextSize * a.config.CompactionThresholdPercent / 100
-	if threshold == 0 || lastReply.Stats.TotalTokens <= threshold {
+	if threshold == 0 || reply.Stats.TotalTokens <= threshold {
 		return
 	}
 
