@@ -7,7 +7,7 @@ import (
 	"github.com/jjmrocha/ai-toolkit/tools"
 )
 
-const sequentialThinkingVersion = "2.0.0"
+const sequentialThinkingVersion = "2.2.2"
 
 func sequentialThinkingMCPConfig() mcp.ClientConfig {
 	return mcp.ClientConfig{

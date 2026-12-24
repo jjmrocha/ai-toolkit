@@ -7,7 +7,7 @@ import (
 	"github.com/jjmrocha/ai-toolkit/tools"
 )
 
-const context7Version = "4.4.4"
+const context7Version = "4.9.15"
 
 func context7MCPConfig() mcp.ClientConfig {
 	return mcp.ClientConfig{

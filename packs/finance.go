@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	yfmcpVersion = "0.14.0"
+	yfmcpVersion = "0.14.1"
 	yfinanceName = "yfinance"
 )
 

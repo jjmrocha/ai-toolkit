@@ -8,7 +8,7 @@ import (
 	"github.com/jjmrocha/ai-toolkit/tools"
 )
 
-const donsetchVersion = "4.10.2"
+const donsetchVersion = "4.10.5"
 
 func donsetchMCPConfig() mcp.ClientConfig {
 	return mcp.ClientConfig{
