@@ -121,13 +121,17 @@ func fromOllamaToModelInfo(resp ollamaShowResponse, model string) (*ModelInfo, e
 		contextSize = min(contextSize, resp.ServingContextLength)
 	}
 
+	reasoning := slices.Contains(resp.Capabilities, "thinking")
+	canTurnOff := slices.Contains(resp.Thinking.Values, any(false))
+	required := len(resp.Thinking.Values) > 0 && !canTurnOff
+
 	return &ModelInfo{
 		Provider:    ProviderOllama,
 		Name:        model,
 		ContextSize: contextSize,
 		Capabilities: Capabilities{
 			Tools:   slices.Contains(resp.Capabilities, "tools"),
-			Efforts: reasoningEfforts(slices.Contains(resp.Capabilities, "thinking"), len(resp.Thinking.Values) > 0 && !slices.Contains(resp.Thinking.Values, any(false))),
+			Efforts: reasoningEfforts(reasoning, required),
 			Images:  slices.Contains(resp.Capabilities, "vision"),
 		},
 	}, nil

@@ -36,7 +36,7 @@ func New(cfg Config) (*LLM, error) {
 
 func newLLM(provider llmProvider) (*LLM, error) {
 	lookup := func(ctx context.Context, model string) (ModelInfo, error) {
-		info, err := provider.modelInfo(ctx, model)
+		info, err := provider.modelInfo(context.WithoutCancel(ctx), model)
 		if err != nil {
 			return ModelInfo{}, err
 		}

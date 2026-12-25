@@ -116,6 +116,17 @@ func TestGetOptionalString(t *testing.T) {
 		// then
 		require.ErrorIs(t, err, ErrInvalidFieldType)
 	})
+
+	t.Run("returns the fallback for a null field", func(t *testing.T) {
+		// given
+		args := NewArguments(map[string]any{"field": nil})
+		expected := "Lisbon"
+		// when
+		result, err := args.GetOptionalString("field", expected)
+		// then
+		assert.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
 }
 
 func TestGetInt(t *testing.T) {
@@ -192,6 +203,17 @@ func TestGetOptionalInt(t *testing.T) {
 		// then
 		require.ErrorIs(t, err, ErrInvalidFieldType)
 	})
+
+	t.Run("returns the fallback for a null field", func(t *testing.T) {
+		// given
+		args := NewArguments(map[string]any{"field": nil})
+		expected := 7
+		// when
+		result, err := args.GetOptionalInt("field", expected)
+		// then
+		assert.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
 }
 
 func TestGetFloat64(t *testing.T) {
@@ -265,6 +287,17 @@ func TestGetOptionalFloat64(t *testing.T) {
 		// then
 		require.ErrorIs(t, err, ErrInvalidFieldType)
 	})
+
+	t.Run("returns the fallback for a null field", func(t *testing.T) {
+		// given
+		args := NewArguments(map[string]any{"field": nil})
+		expected := 1.5
+		// when
+		result, err := args.GetOptionalFloat64("field", expected)
+		// then
+		assert.NoError(t, err)
+		assert.Equal(t, expected, result)
+	})
 }
 
 func TestGetBool(t *testing.T) {
@@ -327,6 +360,17 @@ func TestGetOptionalBool(t *testing.T) {
 		_, err := args.GetOptionalBool("field", true)
 		// then
 		require.ErrorIs(t, err, ErrInvalidFieldType)
+	})
+
+	t.Run("returns the fallback for a null field", func(t *testing.T) {
+		// given
+		args := NewArguments(map[string]any{"field": nil})
+		expected := true
+		// when
+		result, err := args.GetOptionalBool("field", expected)
+		// then
+		assert.NoError(t, err)
+		assert.Equal(t, expected, result)
 	})
 }
 
@@ -443,6 +487,17 @@ func TestGetOptionalArrayOfStrings(t *testing.T) {
 		_, err := args.GetOptionalArrayOfStrings("tags", []string{"c"})
 		// then
 		require.ErrorIs(t, err, ErrInvalidFieldType)
+	})
+
+	t.Run("returns the fallback for a null field", func(t *testing.T) {
+		// given
+		args := NewArguments(map[string]any{"field": nil})
+		expected := []string{"Lisbon"}
+		// when
+		result, err := args.GetOptionalArrayOfStrings("field", expected)
+		// then
+		assert.NoError(t, err)
+		assert.Equal(t, expected, result)
 	})
 }
 

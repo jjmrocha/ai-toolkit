@@ -259,6 +259,7 @@ func TestFiles(t *testing.T) {
 		require.NoError(t, err)
 		expected := []Match{{Path: "b.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
+		assert.Zero(t, result.Skipped)
 	})
 
 	t.Run("reads a file whose first 8 KiB hold no NUL byte", func(t *testing.T) {
@@ -317,6 +318,7 @@ func TestFiles(t *testing.T) {
 		require.NoError(t, err)
 		expected := []Match{{Path: "b.md", Line: 1, Text: "beta"}}
 		assert.Equal(t, expected, result.Matches)
+		assert.Equal(t, 1, result.Skipped)
 	})
 
 	t.Run("returns an error when Root cannot be walked", func(t *testing.T) {

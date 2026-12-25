@@ -37,7 +37,8 @@ type Feedback interface {
 	// in [Agent.Process] or [Agent.CompactContext].
 	ContextCompacted()
 	// ContextCompactionFailed fires when the model call that writes the summary
-	// fails, with that call's error. The conversation is left as it was.
+	// fails, with that call's error, or with [ErrEmptySummary] when its reply has no
+	// text. The conversation is left as it was.
 	// [Agent.Process] goes on with the round, and tries again in a later call.
 	ContextCompactionFailed(err error)
 	// TokensUsed fires after each response, the final answer included, so token

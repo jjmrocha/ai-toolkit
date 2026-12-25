@@ -30,8 +30,8 @@ func (a *Arguments) GetString(key string) (string, error) {
 }
 
 // GetOptionalString returns the field named key as [Arguments.GetString] does,
-// or fallback when the field is missing. It returns [ErrInvalidFieldType] if
-// the field is present but is not a string.
+// or fallback when the field is missing or null. It returns
+// [ErrInvalidFieldType] if the field has another value that is not a string.
 func (a *Arguments) GetOptionalString(key string, fallback string) (string, error) {
 	return optional(a, key, fallback, a.GetString)
 }
@@ -44,8 +44,8 @@ func (a *Arguments) GetInt(key string) (int, error) {
 }
 
 // GetOptionalInt returns the field named key as [Arguments.GetInt] does, or
-// fallback when the field is missing. It returns [ErrInvalidFieldType] if the
-// field is present but is neither an int nor a float64.
+// fallback when the field is missing or null. It returns [ErrInvalidFieldType]
+// if the field has another value that is neither an int nor a float64.
 func (a *Arguments) GetOptionalInt(key string, fallback int) (int, error) {
 	return optional(a, key, fallback, a.GetInt)
 }
@@ -58,8 +58,9 @@ func (a *Arguments) GetFloat64(key string) (float64, error) {
 }
 
 // GetOptionalFloat64 returns the field named key as [Arguments.GetFloat64]
-// does, or fallback when the field is missing. It returns [ErrInvalidFieldType]
-// if the field is present but is neither a float64 nor an int.
+// does, or fallback when the field is missing or null. It returns
+// [ErrInvalidFieldType] if the field has another value that is neither a float64
+// nor an int.
 func (a *Arguments) GetOptionalFloat64(key string, fallback float64) (float64, error) {
 	return optional(a, key, fallback, a.GetFloat64)
 }
@@ -71,8 +72,8 @@ func (a *Arguments) GetBool(key string) (bool, error) {
 }
 
 // GetOptionalBool returns the field named key as [Arguments.GetBool] does, or
-// fallback when the field is missing. It returns [ErrInvalidFieldType] if the
-// field is present but is not a bool.
+// fallback when the field is missing or null. It returns [ErrInvalidFieldType]
+// if the field has another value that is not a bool.
 func (a *Arguments) GetOptionalBool(key string, fallback bool) (bool, error) {
 	return optional(a, key, fallback, a.GetBool)
 }
@@ -92,9 +93,9 @@ func (a *Arguments) GetArrayOfStrings(key string) ([]string, error) {
 }
 
 // GetOptionalArrayOfStrings returns the field named key as
-// [Arguments.GetArrayOfStrings] does, or fallback when the field is missing. It
-// returns [ErrInvalidFieldType] if the field is present but is not an array or
-// contains a non-string element.
+// [Arguments.GetArrayOfStrings] does, or fallback when the field is missing or
+// null. It returns [ErrInvalidFieldType] if the field has another value that is
+// not an array or contains a non-string element.
 func (a *Arguments) GetOptionalArrayOfStrings(key string, fallback []string) ([]string, error) {
 	return optional(a, key, fallback, a.GetArrayOfStrings)
 }
@@ -165,7 +166,7 @@ func array[T any](a *Arguments, key string, convert func(any) (T, bool), typeNam
 }
 
 func optional[T any](a *Arguments, key string, fallback T, get func(string) (T, error)) (T, error) {
-	if !a.Exists(key) {
+	if a.data[key] == nil {
 		return fallback, nil
 	}
 

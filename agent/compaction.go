@@ -26,6 +26,16 @@ func lastTurnStart(messages []llm.Message) int {
 	return len(messages) - 1
 }
 
+func onlySummary(messages []llm.Message) bool {
+	if len(messages) != 1 {
+		return false
+	}
+
+	msg, ok := messages[0].(llm.UserMessage)
+
+	return ok && strings.HasPrefix(msg.Content, summaryPrefix)
+}
+
 func lastReply(messages []llm.Message) (llm.AssistantMessage, bool) {
 	for _, msg := range slices.Backward(messages) {
 		if reply, ok := msg.(llm.AssistantMessage); ok {
@@ -56,4 +66,20 @@ func renderConversation(messages []llm.Message) string {
 	}
 
 	return b.String()
+}
+
+func withoutThinking(m llm.Message) llm.Message {
+	reply, ok := m.(llm.AssistantMessage)
+	if !ok {
+		return m
+	}
+
+	return llm.AssistantMessage{
+		Content:    reply.Content,
+		ToolCalls:  reply.ToolCalls,
+		Stats:      reply.Stats,
+		StopReason: reply.StopReason,
+		Model:      reply.Model,
+		Effort:     reply.Effort,
+	}
 }

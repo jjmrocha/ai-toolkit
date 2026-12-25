@@ -931,6 +931,32 @@ func TestFileSearchTool(t *testing.T) {
 		assert.Contains(t, result, "<search matches=\"2\" files=\"1\" truncated=\"true\">")
 	})
 
+	t.Run("counts the files it could not read, but not the binary ones", func(t *testing.T) {
+		// given
+		root := rootWith(t, map[string]string{
+			"bundle.js": "beta\n" + strings.Repeat("x", 2*1024*1024),
+			"image.png": "beta\x00",
+		})
+		args := map[string]any{patternArg: "beta"}
+		// when
+		result, err := runFileTool(t, root, searchToolName, args)
+		// then
+		require.NoError(t, err)
+		expected := "<search matches=\"0\" files=\"0\" skipped=\"1\">\n</search>"
+		assert.Equal(t, expected, result)
+	})
+
+	t.Run("does not mention skipped files when it read every one", func(t *testing.T) {
+		// given
+		root := rootWith(t, map[string]string{"notes.md": "beta\n"})
+		args := map[string]any{patternArg: "beta"}
+		// when
+		result, err := runFileTool(t, root, searchToolName, args)
+		// then
+		require.NoError(t, err)
+		assert.NotContains(t, result, "skipped")
+	})
+
 	t.Run("does not mark a result that fits the limit exactly", func(t *testing.T) {
 		// given
 		root := rootWith(t, map[string]string{"notes.md": "beta\nbeta\n"})

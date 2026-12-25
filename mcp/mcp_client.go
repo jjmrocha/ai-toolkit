@@ -100,7 +100,7 @@ func (c *Client) disconnected() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.removeTools()
+	c.removeTools(nil)
 	c.connected = false
 }
 
@@ -145,8 +145,9 @@ func (c *Client) Instructions() *Instruction {
 }
 
 // Close stops the server process and removes the client's tools from the
-// [tools.ToolBox]. Calls still waiting on the server are aborted. It is safe to
-// call more than once.
+// [tools.ToolBox]. It removes them by name, so it also removes a tool that
+// replaced one of them. Calls still waiting on the server are aborted. It is safe
+// to call more than once.
 func (c *Client) Close() {
 	_ = c.session.Close()
 
@@ -173,8 +174,6 @@ func (c *Client) registerTools(ctx context.Context) error {
 		return nil
 	}
 
-	c.removeTools()
-
 	registered := make([]string, 0, len(serverTools))
 
 	var clashes error
@@ -196,13 +195,13 @@ func (c *Client) registerTools(ctx context.Context) error {
 		registered = append(registered, tool.Name)
 	}
 
-	c.tools = registered
+	c.removeTools(registered)
 
 	return clashes
 }
 
 func (c *Client) addTool(tool llm.Tool, handler tools.Handler) error {
-	if c.config.NoToolPrefix {
+	if c.config.NoToolPrefix && !slices.Contains(c.tools, tool.Name) {
 		return c.toolBox.AddNew(tool, handler)
 	}
 
@@ -221,12 +220,14 @@ func (c *Client) CallTool(ctx context.Context, tool string, args map[string]any)
 	return c.makeHandler(tool)(ctx, args)
 }
 
-func (c *Client) removeTools() {
+func (c *Client) removeTools(kept []string) {
 	for _, tool := range c.tools {
-		c.toolBox.Remove(tool)
+		if !slices.Contains(kept, tool) {
+			c.toolBox.Remove(tool)
+		}
 	}
 
-	c.tools = nil
+	c.tools = kept
 }
 
 func (c *Client) excluded(tool string) bool {

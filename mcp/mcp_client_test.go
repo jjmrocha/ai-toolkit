@@ -213,6 +213,43 @@ func TestNewClient(t *testing.T) {
 		}, time.Second, 10*time.Millisecond)
 	})
 
+	refreshCases := []struct {
+		name         string
+		noToolPrefix bool
+		expected     []string
+	}{
+		{name: "keeps the prefixed tools in place during a refresh", expected: []string{"playwright__fetch", "playwright__search"}},
+		{name: "keeps the unprefixed tools in place during a refresh", noToolPrefix: true, expected: []string{"fetch", "search"}},
+	}
+
+	for _, tc := range refreshCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			const refreshes = 200
+			server := startTestMCPServer(t, []string{"search", "fetch"}, nil)
+			toolBox := tools.NewToolBox()
+			cfg := ClientConfig{Name: "playwright", Command: "npx", NoToolPrefix: tc.noToolPrefix, transport: testTransport(t, server)}
+			client, err := NewClient(t.Context(), cfg, toolBox)
+			require.NoError(t, err)
+			t.Cleanup(client.Close)
+			done := make(chan error, 1)
+			// when
+			go func() {
+				var errs error
+				for range refreshes {
+					errs = errors.Join(errs, client.registerTools(t.Context()))
+				}
+				done <- errs
+			}()
+			// then
+			for len(done) == 0 {
+				require.Equal(t, tc.expected, registeredToolNames(toolBox))
+			}
+			assert.NoError(t, <-done)
+			assert.Equal(t, tc.expected, registeredToolNames(toolBox))
+		})
+	}
+
 	t.Run("leaves out only the clashing tool when the server's list changes", func(t *testing.T) {
 		// given
 		server := startTestMCPServer(t, []string{"search", "fetch"}, nil)

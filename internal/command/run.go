@@ -7,7 +7,10 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
+
+const drainTimeout = time.Second
 
 // RunConfig describes the command [Run] launches. Path and Args run through
 // os/exec with no shell, so they are trusted input: take them from operator
@@ -65,7 +68,9 @@ func (r *RunResult) String() string {
 
 // Run launches the command, collects its output until it ends, and waits for
 // it to exit. Stderr is always merged into the output, in the order it was
-// written; use [NewProcess] to read stdout alone.
+// written; use [NewProcess] to read stdout alone. When a background process
+// keeps the output open after the command exits, Run stops collecting one second
+// later.
 //
 // A non-zero exit status goes in the [RunResult], not the error. Run returns an
 // error when the command cannot start, when ctx ends first, or when waiting on
@@ -119,7 +124,10 @@ func collect(ctx context.Context, process *Process, maxBytes int) ([]string, boo
 	var (
 		output    []string
 		collected int
+		drained   <-chan time.Time
 	)
+
+	exited := process.exited
 
 	for {
 		select {
@@ -136,6 +144,11 @@ func collect(ctx context.Context, process *Process, maxBytes int) ([]string, boo
 
 				return output, true, nil
 			}
+		case <-exited:
+			exited = nil
+			drained = time.After(drainTimeout)
+		case <-drained:
+			return output, false, nil
 		case <-ctx.Done():
 			return output, false, ctx.Err()
 		}

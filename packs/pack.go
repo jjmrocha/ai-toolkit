@@ -16,8 +16,10 @@ const (
 // ToolPack owns the tools one constructor registered, and whatever serves them.
 type ToolPack interface {
 	// Close removes the pack's tools and stops the server behind them, if any.
-	// It is safe to call more than once. A pack backed by its own process that is
-	// dropped without Close leaves that process running until the program exits.
+	// It removes them by name, so it also removes a tool that replaced one of
+	// them. It is safe to call more than once. A pack backed by its own process
+	// that is dropped without Close leaves that process running until the program
+	// exits.
 	Close() error
 	// Instructions returns usage guidance for the model, labeled by
 	// [mcp.Instruction.Name], or nil if the pack has none. It complements the tool

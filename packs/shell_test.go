@@ -15,9 +15,15 @@ import (
 func runShellTool(t *testing.T, args map[string]any) (string, error) {
 	t.Helper()
 
+	return runShellToolWith(t, ShellConfig{}, args)
+}
+
+func runShellToolWith(t *testing.T, cfg ShellConfig, args map[string]any) (string, error) {
+	t.Helper()
+
 	toolBox := tools.NewToolBox()
 
-	pack, err := ShellTools(toolBox)
+	pack, err := ShellTools(toolBox, cfg)
 	require.NoError(t, err)
 
 	defer func() { _ = pack.Close() }()
@@ -37,7 +43,7 @@ func TestShellTools(t *testing.T) {
 		// given
 		toolBox := tools.NewToolBox()
 		// when
-		pack, err := ShellTools(toolBox)
+		pack, err := ShellTools(toolBox, ShellConfig{})
 		require.NoError(t, err)
 
 		defer func() { _ = pack.Close() }()
@@ -46,10 +52,31 @@ func TestShellTools(t *testing.T) {
 		assert.Equal(t, shellToolName, toolBox.Tools()[0].Name)
 	})
 
+	t.Run("names the configured folder to the model", func(t *testing.T) {
+		// given
+		toolBox := tools.NewToolBox()
+		dir := t.TempDir()
+		// when
+		pack, err := ShellTools(toolBox, ShellConfig{Dir: dir})
+		// then
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pack.Close() })
+
+		tool, found := toolBox.Tool(shellToolName)
+		require.True(t, found)
+
+		properties, isMap := tool.Schema["properties"].(map[string]any)
+		require.True(t, isMap)
+
+		workdir, isMap := properties[workdirArg].(map[string]any)
+		require.True(t, isMap)
+		assert.Contains(t, workdir["description"], dir)
+	})
+
 	t.Run("removes the tool on close", func(t *testing.T) {
 		// given
 		toolBox := tools.NewToolBox()
-		pack, err := ShellTools(toolBox)
+		pack, err := ShellTools(toolBox, ShellConfig{})
 		require.NoError(t, err)
 		// when
 		err = pack.Close()
@@ -61,11 +88,11 @@ func TestShellTools(t *testing.T) {
 	t.Run("leaves a newer pack's tool in place on a second close", func(t *testing.T) {
 		// given
 		toolBox := tools.NewToolBox()
-		oldPack, err := ShellTools(toolBox)
+		oldPack, err := ShellTools(toolBox, ShellConfig{})
 		require.NoError(t, err)
 		require.NoError(t, oldPack.Close())
 
-		newPack, err := ShellTools(toolBox)
+		newPack, err := ShellTools(toolBox, ShellConfig{})
 		require.NoError(t, err)
 
 		defer func() { _ = newPack.Close() }()
@@ -82,7 +109,7 @@ func TestShellToolsInstructions(t *testing.T) {
 	t.Run("returns the shell doctrine", func(t *testing.T) {
 		// given
 		toolBox := tools.NewToolBox()
-		pack, err := ShellTools(toolBox)
+		pack, err := ShellTools(toolBox, ShellConfig{})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = pack.Close() })
 		// when
@@ -95,7 +122,7 @@ func TestShellToolsInstructions(t *testing.T) {
 	t.Run("still returns the shell doctrine after Close", func(t *testing.T) {
 		// given
 		toolBox := tools.NewToolBox()
-		pack, err := ShellTools(toolBox)
+		pack, err := ShellTools(toolBox, ShellConfig{})
 		require.NoError(t, err)
 		require.NoError(t, pack.Close())
 		// when
@@ -161,6 +188,36 @@ func TestShellRunTool(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, result, "shell_test.go")
+	})
+
+	t.Run("resolves the folder against the configured one", func(t *testing.T) {
+		configured, other := t.TempDir(), t.TempDir()
+		nested := filepath.Join(configured, "docs")
+		require.NoError(t, os.Mkdir(nested, 0o750))
+
+		for dir, content := range map[string]string{configured: "root", nested: "nested", other: "other"} {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "data.txt"), []byte(content), 0o600))
+		}
+
+		testCases := []struct {
+			name     string
+			args     map[string]any
+			expected string
+		}{
+			{name: "no folder in the call", args: map[string]any{"command": "cat data.txt"}, expected: "root"},
+			{name: "relative folder in the call", args: map[string]any{"command": "cat data.txt", "workdir": "docs"}, expected: "nested"},
+			{name: "absolute folder in the call", args: map[string]any{"command": "cat data.txt", "workdir": other}, expected: "other"},
+		}
+
+		for _, testCase := range testCases {
+			t.Run(testCase.name, func(t *testing.T) {
+				// when
+				result, err := runShellToolWith(t, ShellConfig{Dir: configured}, testCase.args)
+				// then
+				require.NoError(t, err)
+				assert.Equal(t, "exit status: 0\n<output>\n"+testCase.expected+"\n</output>", result)
+			})
+		}
 	})
 
 	t.Run("reports a timeout, with the output so far, without failing", func(t *testing.T) {

@@ -100,6 +100,29 @@ func TestToAnthropicMessages(t *testing.T) {
 		assert.Equal(t, expected, result)
 	})
 
+	emptyReplies := []struct {
+		name  string
+		reply AssistantMessage
+	}{
+		{name: "leaves out an empty reply from the API", reply: AssistantMessage{raw: []anthropicContentBlock(nil)}},
+		{name: "leaves out an empty reply without raw blocks", reply: AssistantMessage{}},
+	}
+
+	for _, tc := range emptyReplies {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			messages := []Message{UserMessage{Content: "Hi"}, tc.reply, UserMessage{Content: "Are you there?"}}
+			// when
+			result := toAnthropicMessages(messages)
+			// then
+			expected := []anthropicMessage{{Role: "user", Content: []anthropicContentBlock{
+				{Type: "text", Text: "Hi"},
+				{Type: "text", Text: "Are you there?"},
+			}}}
+			assert.Equal(t, expected, result)
+		})
+	}
+
 	t.Run("maps a tool message onto a tool_result block in a user message", func(t *testing.T) {
 		// given
 		messages := []Message{ToolMessage{ToolCallID: "toolu_1", Content: "sunny"}}
@@ -372,7 +395,7 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 		assert.Equal(t, 1000000, result.ContextSize)
 	})
 
-	t.Run("reports thinking and image input as reasoning and images", func(t *testing.T) {
+	t.Run("reports image input as images", func(t *testing.T) {
 		// given
 		expected := &ModelInfo{
 			Provider:     ProviderAnthropic,
@@ -383,7 +406,6 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 		model := anthropicModel{
 			MaxInputTokens: 1000000,
 			Capabilities: anthropicModelCapabilities{
-				Thinking:   anthropicSupport{Supported: true},
 				ImageInput: anthropicSupport{Supported: true},
 			},
 		}
@@ -394,7 +416,7 @@ func TestFromAnthropicToModelInfo(t *testing.T) {
 		assert.Equal(t, expected, result)
 	})
 
-	t.Run("reports only tools and the required reasoning when thinking and image input are not supported", func(t *testing.T) {
+	t.Run("reports only tools and the required reasoning when image input is not supported", func(t *testing.T) {
 		// given
 		expected := Capabilities{Tools: true, Efforts: []Effort{EffortLow, EffortMedium, EffortMax}}
 		model := anthropicModel{MaxInputTokens: 1000000}

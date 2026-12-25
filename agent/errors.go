@@ -15,4 +15,7 @@ var (
 	// ErrInvalidThreshold is returned by [New] when
 	// Config.CompactionThresholdPercent is outside 0 to 100.
 	ErrInvalidThreshold = errors.New("compaction threshold percent must be between 0 and 100")
+	// ErrEmptySummary is returned by [Agent.CompactContext] when the model replies
+	// with no text to the request for a summary.
+	ErrEmptySummary = errors.New("empty compaction summary")
 )

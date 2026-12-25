@@ -37,6 +37,10 @@ func toAnthropicMessages(messages []Message) []anthropicMessage {
 	var result []anthropicMessage
 
 	appendBlocks := func(role string, blocks []anthropicContentBlock) {
+		if len(blocks) == 0 {
+			return
+		}
+
 		if n := len(result); n > 0 && result[n-1].Role == role {
 			result[n-1].Content = append(result[n-1].Content, blocks...)
 			return
@@ -168,7 +172,7 @@ func fromAnthropicToModelInfo(model anthropicModel, id string) (*ModelInfo, erro
 		ContextSize: model.MaxInputTokens,
 		Capabilities: Capabilities{
 			Tools:   true,
-			Efforts: reasoningEfforts(model.Capabilities.Thinking.Supported, true),
+			Efforts: reasoningEfforts(true, true),
 			Images:  model.Capabilities.ImageInput.Supported,
 		},
 	}, nil

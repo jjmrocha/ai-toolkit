@@ -238,6 +238,57 @@ func TestRun(t *testing.T) {
 		}, 2*time.Second, 10*time.Millisecond)
 	})
 
+	t.Run("leaves a background process with its own output running", func(t *testing.T) {
+		// given
+		const runs = 20
+		cfg := RunConfig{Path: "sh", Args: []string{"-c", "sleep 30 >/dev/null 2>&1 & echo $!"}}
+		stopped := 0
+		// when
+		for range runs {
+			result, err := Run(t.Context(), cfg)
+			require.NoError(t, err)
+			require.Len(t, result.Output, 1)
+			pid, err := strconv.Atoi(result.Output[0])
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			time.Sleep(10 * time.Millisecond)
+
+			if syscall.Kill(pid, 0) != nil {
+				stopped++
+			}
+		}
+		// then
+		assert.Zero(t, stopped)
+	})
+
+	t.Run("returns soon after the command exits while a background process holds the output", func(t *testing.T) {
+		// given
+		cfg := RunConfig{Path: "sh", Args: []string{"-c", "sleep 30 & echo $!; exit 3"}}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		// when
+		result, err := Run(ctx, cfg)
+		// then
+		require.NoError(t, err)
+		require.Len(t, result.Output, 1)
+		pid, err := strconv.Atoi(result.Output[0])
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+		assert.Equal(t, 3, result.ExitCode)
+		assert.NoError(t, syscall.Kill(pid, 0))
+	})
+
+	t.Run("returns the exit status of a command that closes its output before it exits", func(t *testing.T) {
+		// given
+		cfg := RunConfig{Path: "sh", Args: []string{"-c", "exec >&- 2>&-; sleep 0.2; exit 3"}}
+		// when
+		result, err := Run(t.Context(), cfg)
+		// then
+		require.NoError(t, err)
+		expected := 3
+		assert.Equal(t, expected, result.ExitCode)
+	})
+
 	t.Run("runs the command with only the given environment", func(t *testing.T) {
 		// given
 		t.Setenv("ANTHROPIC_API_KEY", "sk-secret")

@@ -63,17 +63,20 @@ type Result struct {
 	Matches []Match
 	// Truncated reports whether the walk stopped at [Config.MaxMatches] with more
 	// matches left. Files looks one match past the limit, so a false Truncated
-	// means Matches holds every match.
+	// means Matches holds every match in the files it could read.
 	Truncated bool
+	// Skipped is how many files Files could not read, so their matches are missing.
+	// It does not count binary files.
+	Skipped int
 }
 
 // Files reads every file under [Config.Root] that [Config.Glob] matches and
 // returns the lines matching [Config.Pattern], stopping at [Config.MaxMatches].
 //
-// Three kinds of file are skipped silently: anything not a regular file; a file
-// with a NUL byte in its first 8 KiB, grep's test for binary; and a file that
-// fails to open or read, so one bad file does not spoil the search. A line over
-// 1 MiB makes a file unreadable, so its matches are dropped.
+// Two kinds of file are skipped silently: anything not a regular file, and a file
+// with a NUL byte in its first 8 KiB, grep's test for binary. A file that fails to
+// open or read does not stop the search, and is counted in [Result.Skipped]. A
+// line over 1 MiB makes a file unreadable, so its matches are dropped.
 //
 // Files returns an error only when [Config.Root] cannot be walked,
 // when [Config.Glob] is malformed, or when ctx ends first. A malformed Glob is
@@ -85,20 +88,23 @@ func Files(ctx context.Context, cfg Config) (*Result, error) {
 		limit = cfg.MaxMatches + 1
 	}
 
-	matches, err := walkMatches(ctx, cfg, limit)
+	matches, skipped, err := walkMatches(ctx, cfg, limit)
 	if err != nil {
 		return nil, err
 	}
 
 	if len(matches) == limit {
-		return &Result{Matches: matches[:cfg.MaxMatches], Truncated: true}, nil
+		return &Result{Matches: matches[:cfg.MaxMatches], Truncated: true, Skipped: skipped}, nil
 	}
 
-	return &Result{Matches: matches}, nil
+	return &Result{Matches: matches, Skipped: skipped}, nil
 }
 
-func walkMatches(ctx context.Context, cfg Config, limit int) ([]Match, error) {
-	var matches []Match
+func walkMatches(ctx context.Context, cfg Config, limit int) ([]Match, int, error) {
+	var (
+		matches []Match
+		skipped int
+	)
 
 	err := fs.WalkDir(cfg.Root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -130,7 +136,11 @@ func walkMatches(ctx context.Context, cfg Config, limit int) ([]Match, error) {
 			return nil
 		}
 
-		found := searchFile(cfg, path, limit-len(matches))
+		found, ok := searchFile(cfg, path, limit-len(matches))
+		if !ok {
+			skipped++
+		}
+
 		matches = append(matches, found...)
 
 		if len(matches) == limit {
@@ -140,7 +150,7 @@ func walkMatches(ctx context.Context, cfg Config, limit int) ([]Match, error) {
 		return nil
 	})
 
-	return matches, err
+	return matches, skipped, err
 }
 
 func matchesGlob(glob string, name string) (bool, error) {
@@ -151,10 +161,10 @@ func matchesGlob(glob string, name string) (bool, error) {
 	return filepath.Match(glob, name)
 }
 
-func searchFile(cfg Config, name string, limit int) []Match {
+func searchFile(cfg Config, name string, limit int) ([]Match, bool) {
 	file, err := cfg.Root.Open(name)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	defer func() { _ = file.Close() }()
@@ -163,11 +173,11 @@ func searchFile(cfg Config, name string, limit int) []Match {
 
 	head, err := reader.Peek(binarySniffBytes)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil
+		return nil, false
 	}
 
 	if bytes.IndexByte(head, 0) >= 0 {
-		return nil
+		return nil, true
 	}
 
 	var matches []Match
@@ -191,15 +201,15 @@ func searchFile(cfg Config, name string, limit int) []Match {
 		matches = append(matches, match)
 
 		if len(matches) == limit {
-			return matches
+			return matches, true
 		}
 	}
 
 	if scanner.Err() != nil {
-		return nil
+		return nil, false
 	}
 
-	return matches
+	return matches, true
 }
 
 func elide(text string, maxText int) (string, bool) {

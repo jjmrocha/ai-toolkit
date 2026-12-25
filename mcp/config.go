@@ -18,11 +18,13 @@ type ClientConfig struct {
 	// shortened to fit [tools.MaxToolNameLength]. A name already in the ToolBox
 	// makes [NewClient] fail with [tools.ErrToolNameTaken], so the server never
 	// replaces another tool. When the server changes its tool list later, a tool
-	// whose name is taken is left out and the rest are registered. A tool added to
-	// the ToolBox later with [tools.ToolBox.Add] still replaces the server's tool
-	// of the same name.
+	// whose name is taken is left out and the rest are registered. Do not replace
+	// one of the server's tools with [tools.ToolBox.Add]: the next change of the
+	// server's tool list, or [Client.Close], removes the replacement.
 	NoToolPrefix bool
-	// Command is the server executable to launch.
+	// Command is the server executable to launch. [Client.Close] signals only this
+	// process, so a wrapper, such as a shell script, must pass SIGTERM on to the
+	// server or replace itself with it, as the shell's exec does.
 	Command string
 	// Args are the arguments passed to Command.
 	Args []string

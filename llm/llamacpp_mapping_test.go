@@ -66,6 +66,17 @@ func TestToLlamaCppMessages(t *testing.T) {
 		assert.NotNil(t, result)
 		assert.Empty(t, result)
 	})
+
+	t.Run("sends a tool call without arguments as an empty object", func(t *testing.T) {
+		// given
+		messages := []Message{AssistantMessage{ToolCalls: []ToolCall{{ID: "call_1", Name: "current_date"}}}}
+		// when
+		result, err := toLlamaCppMessages(messages)
+		// then
+		require.NoError(t, err)
+		expected := "{}"
+		assert.Equal(t, expected, result[0].ToolCalls[0].Function.Arguments)
+	})
 }
 
 func TestToLlamaCppTools(t *testing.T) {

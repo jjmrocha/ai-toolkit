@@ -403,8 +403,9 @@ gives a final answer. If a tool fails, the model gets the error text and can try
 something else. `MaxIterations` limits the number of model calls.
 
 When the last reply used more than 85% of the model's context window, the next
-`Process` call first replaces the older turns with a summary. The last turn stays
-as it is. To use another percentage, set `CompactionThresholdPercent`.
+`Process` call first replaces the older turns with a summary. The last turn keeps
+its text and tool calls, but not the model's thinking. To use another percentage,
+set `CompactionThresholdPercent`.
 
 To save a session, store what `Messages` returns. To resume it, pass those
 messages in `SessionConfig.Messages`.

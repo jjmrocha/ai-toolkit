@@ -131,7 +131,8 @@ func (p *filePack) Close() error {
 // refuses a folder that is not empty, so no single call deletes recursively.
 // "file_search" returns paths relative to the folder, ready for "file_read",
 // skips binary files, and returns at most 100 matches unless the call asks for
-// more, marking a result it cut short.
+// more, marking a result it cut short. It also reports how many files it could not
+// read, such as one with a line over 1 MiB.
 //
 // The tools can run at the same time. Edits of one file are all kept, and
 // "file_read" and "file_search" never see a half-written file. This does not
@@ -256,7 +257,8 @@ func searchFilesTool(name string) llm.Tool {
 			"return each one with the file it came from and its line number. Use it to find which file " +
 			"says something when the folder is too large to read through. Binary files are passed over. " +
 			"The result says whether it was cut short, which is answered by narrowing the search or " +
-			"asking for a larger " + limitArg + ".",
+			"asking for a larger " + limitArg + ". skipped counts the files that could not be read, such as " +
+			"one with a line over 1 MiB, so a match in them is not reported.",
 		Schema: tools.NewObjectBuilder().
 			String(patternArg, "Regular expression in Go syntax, matched against one line at a time. "+
 				"Prefix it with (?i) to ignore case", true).
@@ -562,7 +564,8 @@ func renderSearch(folder string, result *search.Result) string {
 		listing.WriteString("\n")
 	}
 
-	open := fmt.Sprintf(`<search matches="%d" files="%d"%s>`, len(result.Matches), files, truncatedAttr(result.Truncated))
+	attrs := truncatedAttr(result.Truncated) + skippedAttr(result.Skipped)
+	open := fmt.Sprintf(`<search matches="%d" files="%d"%s>`, len(result.Matches), files, attrs)
 
 	return open + "\n" + listing.String() + "</search>"
 }
@@ -577,6 +580,14 @@ func truncatedAttr(truncated bool) string {
 	}
 
 	return ` truncated="true"`
+}
+
+func skippedAttr(skipped int) string {
+	if skipped == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(` skipped="%d"`, skipped)
 }
 
 func (p *filePack) deleteFile(_ context.Context, args map[string]any) (string, error) {

@@ -66,7 +66,12 @@ func toLlamaCppToolCalls(calls []ToolCall) ([]llamaCppToolCall, error) {
 	var toolCalls []llamaCppToolCall
 
 	for _, call := range calls {
-		args, err := json.Marshal(call.Arguments)
+		arguments := call.Arguments
+		if arguments == nil {
+			arguments = map[string]any{}
+		}
+
+		args, err := json.Marshal(arguments)
 		if err != nil {
 			return nil, fmt.Errorf("llamacpp: encoding tool call arguments: %w", err)
 		}

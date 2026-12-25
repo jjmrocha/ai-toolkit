@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -30,8 +31,18 @@ you have for that rather than by printing or rewriting them with a command, and
 take each command from the user's instructions or the repository's own Makefile,
 README or CI configuration rather than inventing one.`
 
+// ShellConfig holds the choices [ShellTools] runs its commands with.
+type ShellConfig struct {
+	// Dir is the folder a command runs in when the call names none, and the
+	// folder a relative one in the call starts from. The tool's description
+	// shows it to the model. Empty means the program's current working
+	// directory.
+	Dir string
+}
+
 type shellPack struct {
 	registeredTools
+	dir string
 }
 
 func (p *shellPack) Instructions() *mcp.Instruction {
@@ -49,12 +60,12 @@ func (p *shellPack) Instructions() *mcp.Instruction {
 // environment and any credentials in it. Register it only for a model you would
 // trust with a shell.
 //
-// The call picks the working directory and a timeout of up to ten minutes, two
-// by default. A command that runs past its timeout is stopped and the model is
+// The call picks the working directory, [ShellConfig.Dir] by default, and a
+// timeout of up to ten minutes, two by default. A command that runs past its timeout is stopped and the model is
 // told so, with the output so far; that is not an error. A command is stopped once
 // its output passes 1 MiB, and the result is marked truncated. The output kept can
 // reach 2 MiB.
-func ShellTools(m *tools.ToolBox) (ToolPack, error) {
+func ShellTools(m *tools.ToolBox, cfg ShellConfig) (ToolPack, error) {
 	tool := llm.Tool{
 		Name: shellToolName,
 		Description: "Run a command line with /bin/sh and return its combined output and exit status. " +
@@ -63,14 +74,14 @@ func ShellTools(m *tools.ToolBox) (ToolPack, error) {
 			"failure. The command gets no stdin, so one that reads input sees end of input at once.",
 		Schema: tools.NewObjectBuilder().
 			String(commandArg, "The command line to run", true).
-			String(workdirArg, "Directory to run the command in, defaulting to the current one", false).
+			String(workdirArg, workdirDescription(cfg.Dir), false).
 			Integer(timeoutArg, "Milliseconds to let the command run, from 1 to "+
 				strconv.FormatInt(maxShellTimeout.Milliseconds(), 10)+", defaulting to "+
 				strconv.FormatInt(defaultShellTimeout.Milliseconds(), 10), false).
 			Build(),
 	}
-	pack := &shellPack{}
-	shellRegistration := registration{tool: tool, handler: runShellCommand}
+	pack := &shellPack{dir: cfg.Dir}
+	shellRegistration := registration{tool: tool, handler: pack.runCommand}
 
 	err := pack.register(m, []registration{shellRegistration})
 	if err != nil {
@@ -80,7 +91,15 @@ func ShellTools(m *tools.ToolBox) (ToolPack, error) {
 	return pack, nil
 }
 
-func runShellCommand(ctx context.Context, args map[string]any) (string, error) {
+func workdirDescription(dir string) string {
+	if dir == "" {
+		return "Directory to run the command in, defaulting to the current one"
+	}
+
+	return "Directory to run the command in, defaulting to " + dir + "; a relative one starts from there"
+}
+
+func (p *shellPack) runCommand(ctx context.Context, args map[string]any) (string, error) {
 	arguments := tools.NewArguments(args)
 
 	commandLine, err := arguments.GetString(commandArg)
@@ -104,7 +123,7 @@ func runShellCommand(ctx context.Context, args map[string]any) (string, error) {
 	result, err := command.Run(runCtx, command.RunConfig{
 		Path:           shellPath,
 		Args:           []string{"-c", commandLine},
-		Dir:            dir,
+		Dir:            p.resolveDir(dir),
 		MaxOutputBytes: maxShellOutputBytes,
 	})
 	if err != nil {
@@ -116,6 +135,14 @@ func runShellCommand(ctx context.Context, args map[string]any) (string, error) {
 	}
 
 	return result.String(), nil
+}
+
+func (p *shellPack) resolveDir(dir string) string {
+	if p.dir == "" || filepath.IsAbs(dir) {
+		return dir
+	}
+
+	return filepath.Join(p.dir, dir)
 }
 
 func shellTimeout(arguments *tools.Arguments) (time.Duration, error) {

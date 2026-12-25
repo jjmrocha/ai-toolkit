@@ -3,7 +3,9 @@ package agent
 import (
 	"cmp"
 	"context"
+	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jjmrocha/ai-toolkit/llm"
@@ -28,16 +30,17 @@ type LLM interface {
 // conversation. It is not safe for concurrent use: serialize calls to its
 // methods.
 type Agent struct {
-	config     Config
-	llm        LLM
-	modelInfo  llm.ModelInfo
-	effort     llm.Effort
-	toolBox    *tools.ToolBox
-	skills     *skills.Collection
-	feedback   Feedback
-	messages   []llm.Message
-	unanswered bool
-	sessionID  string
+	config       Config
+	llm          LLM
+	modelInfo    llm.ModelInfo
+	effort       llm.Effort
+	toolBox      *tools.ToolBox
+	offeredTools []llm.Tool
+	skills       *skills.Collection
+	feedback     Feedback
+	messages     []llm.Message
+	unanswered   bool
+	sessionID    string
 }
 
 // New creates an [Agent] that runs on client, usually an [llm.LLM], with
@@ -197,7 +200,7 @@ func restoredMessages(messages []llm.Message) []llm.Message {
 		return m.Role() != llm.SystemRole
 	})
 
-	return slices.Collect(fn.MapSeq(nonSystem, messageValue))
+	return fn.Map(slices.Collect(fn.MapSeq(nonSystem, messageValue)), withoutThinking)
 }
 
 func messageValue(m llm.Message) llm.Message {
@@ -295,7 +298,8 @@ func (a *Agent) SetFeedback(fb Feedback) {
 // When the round's first model call fails, the user message stays in the
 // conversation until the next Process call. A non-empty userInput then replaces
 // it, and an empty one sends it again. When a later model call fails, the round's
-// messages stay, because its tools have already run.
+// messages stay, because its tools have already run. An empty userInput then
+// continues that round.
 func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error) {
 	if len(a.messages) == 0 {
 		return nil, ErrNoSession
@@ -314,7 +318,7 @@ func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error
 		a.unanswered = true
 	}
 
-	request := llm.ChatRequest{Model: round.Model, Effort: round.Effort, Tools: a.toolBox.Tools()}
+	request := llm.ChatRequest{Model: round.Model, Effort: round.Effort, Tools: a.offerTools()}
 
 	var metadata Metadata
 
@@ -397,6 +401,16 @@ func (a *Agent) intercept(ctx context.Context, userInput string) Interception {
 	}
 }
 
+func (a *Agent) offerTools() []llm.Tool {
+	current := a.toolBox.Tools()
+	if !reflect.DeepEqual(current, a.offeredTools) {
+		a.messages = fn.Map(a.messages, withoutThinking)
+		a.offeredTools = current
+	}
+
+	return current
+}
+
 func (a *Agent) reachedMaxIterations(iteration int) bool {
 	return a.config.MaxIterations != 0 && iteration >= a.config.MaxIterations
 }
@@ -464,18 +478,20 @@ func toolMessage(call llm.ToolCall, result *llm.ToolMessage, err error) llm.Tool
 }
 
 // CompactContext summarizes the conversation, keeping the system message and
-// the last turn as they are. The agent's current model and effort write the
-// summary. [Agent.Process] compacts on its own when the context window fills up;
-// call CompactContext to cut token cost sooner. compacted is false, and the
+// the last turn. The last turn keeps its text and tool calls, but not the model's
+// thinking. The agent's current model and effort write the summary.
+// [Agent.Process] compacts on its own when the context window fills up; call
+// CompactContext to cut token cost sooner. compacted is false, and the
 // conversation stays as it was, when there is nothing to summarize or when the
-// model call that writes the summary fails. err is that call's error.
+// summary fails. err is then the error of the model call that writes the summary,
+// or [ErrEmptySummary] when its reply has no text.
 func (a *Agent) CompactContext(ctx context.Context) (compacted bool, err error) {
 	return a.compact(ctx, a.modelInfo.Name, a.effort)
 }
 
 func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) (bool, error) {
 	keepFrom := lastTurnStart(a.messages)
-	if keepFrom <= 1 {
+	if keepFrom <= 1 || onlySummary(a.messages[1:keepFrom]) {
 		return false, nil
 	}
 
@@ -485,13 +501,18 @@ func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) (b
 	}
 
 	reply, err := a.llm.Chat(ctx, llm.ChatRequest{Model: model, Effort: effort, Messages: request})
+	if err == nil && strings.TrimSpace(reply.Content) == "" {
+		err = ErrEmptySummary
+	}
+
 	if err != nil {
 		a.feedback.ContextCompactionFailed(err)
 		return false, err
 	}
 
 	summary := llm.UserMessage{Content: summaryPrefix + reply.Content}
-	a.messages = slices.Concat([]llm.Message{a.messages[0], summary}, a.messages[keepFrom:])
+	kept := fn.Map(a.messages[keepFrom:], withoutThinking)
+	a.messages = slices.Concat([]llm.Message{a.messages[0], summary}, kept)
 	a.feedback.ContextCompacted()
 	return true, nil
 }

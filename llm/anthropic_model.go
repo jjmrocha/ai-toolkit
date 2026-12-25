@@ -97,7 +97,6 @@ type anthropicModel struct {
 }
 
 type anthropicModelCapabilities struct {
-	Thinking   anthropicSupport `json:"thinking"`
 	ImageInput anthropicSupport `json:"image_input"`
 }
 

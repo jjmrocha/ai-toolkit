@@ -327,12 +327,50 @@ func TestLLMModelInfo(t *testing.T) {
 		})
 	})
 
+	t.Run("still answers the other callers when the first one gives up", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// given
+			release := make(chan struct{})
+			llm := mustNewLLM(t, fakeProvider{
+				modelInfoFunc: func(ctx context.Context, model string) (*ModelInfo, error) {
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-release:
+						return &ModelInfo{Name: model}, nil
+					}
+				},
+			})
+			firstCtx, cancelFirst := context.WithCancel(t.Context())
+			defer cancelFirst()
+			var firstErr, secondErr error
+			var result ModelInfo
+			var wg sync.WaitGroup
+			wg.Go(func() { _, firstErr = llm.ModelInfo(firstCtx, "m1") })
+			synctest.Wait()
+			wg.Go(func() { result, secondErr = llm.ModelInfo(t.Context(), "m1") })
+			synctest.Wait()
+			// when
+			cancelFirst()
+			synctest.Wait()
+			close(release)
+			wg.Wait()
+			// then
+			require.ErrorIs(t, firstErr, context.Canceled)
+			require.NoError(t, secondErr)
+			expected := ModelInfo{Name: "m1"}
+			assert.Equal(t, expected, result)
+		})
+	})
+
 	t.Run("returns the context's error when the caller gives up", func(t *testing.T) {
 		// given
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
 		llm := mustNewLLM(t, fakeProvider{
-			modelInfoFunc: func(ctx context.Context, _ string) (*ModelInfo, error) {
-				<-ctx.Done()
-				return nil, ctx.Err()
+			modelInfoFunc: func(_ context.Context, model string) (*ModelInfo, error) {
+				<-release
+				return &ModelInfo{Name: model}, nil
 			},
 		})
 		ctx, cancel := context.WithCancel(t.Context())

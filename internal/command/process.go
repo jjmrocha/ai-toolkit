@@ -54,7 +54,7 @@ type ProcessConfig struct {
 // Process is a running child process whose stdout, and optionally stderr,
 // arrives line by line on [Process.Output]. Create one with [NewProcess] and
 // release it with [Process.Close]. A process whose output ends while it is still
-// running is stopped, as Close does.
+// running gets a grace period to exit, and is then stopped, as Close does.
 type Process struct {
 	cmd        *exec.Cmd
 	allowInput bool
@@ -125,9 +125,8 @@ func NewProcess(cfg ProcessConfig) (*Process, error) {
 }
 
 func (p *Process) reap(onExit ExitNotification) {
-	defer close(p.exited)
-
 	err := p.cmd.Wait()
+	close(p.exited)
 
 	if onExit != nil {
 		onExit(err)
@@ -172,7 +171,12 @@ func (p *Process) readLoop(stdout io.ReadCloser, maxLineBytes int) {
 		}
 	}
 
-	go p.Close()
+	go p.closeAfterOutput()
+}
+
+func (p *Process) closeAfterOutput() {
+	p.exitsWithin(defaultStopTimeout)
+	p.Close()
 }
 
 func splitLines(maxBytes int) bufio.SplitFunc {

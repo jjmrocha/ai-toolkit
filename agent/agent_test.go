@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1501,6 +1504,31 @@ func TestProcess(t *testing.T) {
 		assert.Equal(t, expected, fake.calls[0])
 	})
 
+	t.Run("continues the failed round when the input is empty", func(t *testing.T) {
+		// given
+		reply := llm.AssistantMessage{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "deploy"}}}
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{&reply, {Content: "done"}}}
+		tb := tools.NewToolBox()
+		deploys := 0
+		deploy := func(context.Context, map[string]any) (string, error) {
+			deploys++
+			fake.chatErr = errors.New("decoding tool call arguments")
+			return "deployed", nil
+		}
+		require.NoError(t, tb.Add(llm.Tool{Name: "deploy"}, deploy))
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: tb})
+		_, err := agt.Process(t.Context(), "Deploy it")
+		require.Error(t, err)
+		fake.chatErr = nil
+		// when
+		result, err := agt.Process(t.Context(), "")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "done", result.Content)
+		assert.Equal(t, 1, deploys)
+	})
+
 	t.Run("keeps the round's messages when a later model call failed", func(t *testing.T) {
 		// given
 		reply := llm.AssistantMessage{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "deploy"}}}
@@ -2104,6 +2132,107 @@ func TestProcess(t *testing.T) {
 	})
 }
 
+const anthropicThinkingReply = `data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}
+
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"signed-thinking"}}
+
+data: {"type":"content_block_stop","index":0}
+
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":"the answer"}}
+
+data: {"type":"content_block_stop","index":1}
+
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+data: {"type":"message_stop"}
+
+`
+
+func anthropicAgent(t testing.TB) (*Agent, *[]string) {
+	t.Helper()
+
+	var requests []string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"max_input_tokens":200000}`)
+			return
+		}
+
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, string(body))
+		_, _ = io.WriteString(w, anthropicThinkingReply)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := llm.New(llm.Config{Provider: llm.ProviderAnthropic, APIKey: "key", BaseURL: server.URL})
+	require.NoError(t, err)
+	agt, err := New(t.Context(), Config{Model: "claude-opus-5-6"}, client)
+	require.NoError(t, err)
+
+	return agt, &requests
+}
+
+func TestThinkingReplay(t *testing.T) {
+	t.Run("keeps the thinking while the prompt and the tools stay the same", func(t *testing.T) {
+		// given
+		agt, requests := anthropicAgent(t)
+		toolBox := tools.NewToolBox()
+		addTool(t, toolBox, "get_weather")
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: toolBox})
+		_, err1 := agt.Process(t.Context(), "u1")
+		require.NoError(t, err1)
+		// when
+		_, err := agt.Process(t.Context(), "u2")
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, (*requests)[1], "signed-thinking")
+	})
+
+	t.Run("drops the old thinking when the tools change between rounds", func(t *testing.T) {
+		// given
+		agt, requests := anthropicAgent(t)
+		toolBox := tools.NewToolBox()
+		agt.StartSession(SessionConfig{Prompt: "sys", ToolBox: toolBox})
+		_, err1 := agt.Process(t.Context(), "u1")
+		require.NoError(t, err1)
+		addTool(t, toolBox, "get_weather")
+		// when
+		_, err := agt.Process(t.Context(), "u2")
+		// then
+		require.NoError(t, err)
+		result := (*requests)[1]
+		assert.NotContains(t, result, "signed-thinking")
+		assert.Contains(t, result, "the answer")
+	})
+
+	t.Run("drops the thinking of a conversation restored under a new prompt", func(t *testing.T) {
+		// given
+		agt, requests := anthropicAgent(t)
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		_, err1 := agt.Process(t.Context(), "u1")
+		require.NoError(t, err1)
+		agt.StartSession(SessionConfig{Prompt: "new prompt", Messages: agt.Messages()})
+		// when
+		_, err := agt.Process(t.Context(), "u2")
+		// then
+		require.NoError(t, err)
+		result := (*requests)[1]
+		assert.NotContains(t, result, "signed-thinking")
+		assert.Contains(t, result, "the answer")
+	})
+}
+
+func addTool(t testing.TB, toolBox *tools.ToolBox, name string) {
+	t.Helper()
+
+	handler := func(context.Context, map[string]any) (string, error) { return "", nil }
+	require.NoError(t, toolBox.Add(llm.Tool{Name: name}, handler))
+}
+
 func TestCompactContext(t *testing.T) {
 	t.Run("writes the summary with the agent's model and effort", func(t *testing.T) {
 		// given
@@ -2180,6 +2309,27 @@ func TestCompactContext(t *testing.T) {
 		assert.Contains(t, summaryRequest.Content, "Assistant: a1")
 	})
 
+	t.Run("sends the kept turn to Anthropic without its thinking", func(t *testing.T) {
+		// given
+		agt, requests := anthropicAgent(t)
+		agt.StartSession(SessionConfig{Prompt: "sys"})
+		_, err1 := agt.Process(t.Context(), "u1")
+		_, err2 := agt.Process(t.Context(), "u2")
+		require.NoError(t, err1)
+		require.NoError(t, err2)
+		require.Contains(t, (*requests)[1], "signed-thinking")
+		// when
+		compacted, err := agt.CompactContext(t.Context())
+		_, err3 := agt.Process(t.Context(), "u3")
+		// then
+		require.NoError(t, err)
+		require.NoError(t, err3)
+		assert.True(t, compacted)
+		result := (*requests)[len(*requests)-1]
+		assert.NotContains(t, result, "signed-thinking")
+		assert.Contains(t, result, "the answer")
+	})
+
 	t.Run("is a no-op when there is no older turn to summarize", func(t *testing.T) {
 		// given
 		fb := &recordingFeedback{}
@@ -2198,6 +2348,67 @@ func TestCompactContext(t *testing.T) {
 		assert.Equal(t, before, agt.Messages())
 		assert.Zero(t, fake.chatCalls)
 		assert.NotContains(t, fb.events, "ContextCompacted")
+	})
+
+	t.Run("is not repeated by the next round before the model replies again", func(t *testing.T) {
+		// given
+		fake := &fakeLLM{
+			replies: []*llm.AssistantMessage{{Content: "SUMMARY"}, {Content: "a3"}},
+			info:    &llm.ModelInfo{ContextSize: 1000},
+		}
+		agt := agentWithLLM(t, fake, &recordingFeedback{}, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2", Stats: llm.Stats{TotalTokens: 900}},
+		}})
+		compacted, err := agt.CompactContext(t.Context())
+		require.NoError(t, err)
+		require.True(t, compacted)
+		// when
+		result, err := agt.Process(t.Context(), "u3")
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "a3", result.Content)
+		assert.Len(t, fake.requests, 2)
+		assert.Contains(t, agt.Messages(), llm.UserMessage{Content: summaryPrefix + "SUMMARY"})
+	})
+
+	t.Run("is not repeated by a retry after the model call failed", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		fake := &fakeLLM{chatErr: errors.New("overloaded"), info: &llm.ModelInfo{ContextSize: 1000}}
+		agt := agentWithLLM(t, fake, fb, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+			llm.UserMessage{Content: summaryPrefix + "SUMMARY"},
+			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2", Stats: llm.Stats{TotalTokens: 900}},
+		}})
+		_, err := agt.Process(t.Context(), "u3")
+		require.Error(t, err)
+		// when
+		_, err = agt.Process(t.Context(), "u3")
+		// then
+		require.ErrorContains(t, err, "overloaded")
+		assert.NotContains(t, fb.events, "ContextCompactionFailed")
+	})
+
+	t.Run("leaves the conversation unchanged when the summary is empty", func(t *testing.T) {
+		// given
+		fb := &recordingFeedback{}
+		fake := &fakeLLM{replies: []*llm.AssistantMessage{{Content: " \n", StopReason: "max_tokens"}}}
+		agt := agentWithLLM(t, fake, fb, Config{})
+		agt.StartSession(SessionConfig{Prompt: "sys", Messages: []llm.Message{
+			llm.UserMessage{Content: "u1"}, llm.AssistantMessage{Content: "a1"},
+			llm.UserMessage{Content: "u2"}, llm.AssistantMessage{Content: "a2"},
+		}})
+		before := agt.Messages()
+		// when
+		result, err := agt.CompactContext(t.Context())
+		// then
+		require.ErrorIs(t, err, ErrEmptySummary)
+		assert.False(t, result)
+		assert.Equal(t, before, agt.Messages())
+		assert.NotContains(t, fb.events, "ContextCompacted")
+		assert.ErrorIs(t, fb.compactionErr, ErrEmptySummary)
 	})
 
 	t.Run("leaves the conversation unchanged when summarization fails", func(t *testing.T) {

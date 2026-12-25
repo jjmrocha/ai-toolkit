@@ -102,6 +102,17 @@ func TestToORMessages(t *testing.T) {
 		}
 		assert.Equal(t, expected, result)
 	})
+
+	t.Run("sends a tool call without arguments as an empty object", func(t *testing.T) {
+		// given
+		messages := []Message{AssistantMessage{ToolCalls: []ToolCall{{ID: "call_1", Name: "current_date"}}}}
+		// when
+		result, err := toORMessages(messages)
+		// then
+		require.NoError(t, err)
+		expected := "{}"
+		assert.Equal(t, expected, result[0].ToolCalls[0].Function.Arguments)
+	})
 }
 
 func TestToORReasoning(t *testing.T) {
