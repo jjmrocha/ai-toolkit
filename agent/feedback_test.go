@@ -162,7 +162,7 @@ func TestNopFeedback(t *testing.T) {
 		counter := &compactionFailureCounter{}
 		agt := failingCompactionAgent(t, counter)
 		// when
-		err := agt.CompactContext(t.Context())
+		_, err := agt.CompactContext(t.Context())
 		// then
 		require.Error(t, err)
 		assert.Equal(t, 1, counter.failed)

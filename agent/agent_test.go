@@ -2115,9 +2115,10 @@ func TestCompactContext(t *testing.T) {
 			llm.UserMessage{Content: "u3"}, llm.AssistantMessage{Content: "a3"},
 		}})
 		// when
-		err := agt.CompactContext(t.Context())
+		result, err := agt.CompactContext(t.Context())
 		// then
 		require.NoError(t, err)
+		assert.True(t, result)
 		require.Len(t, fake.requests, 1)
 		assert.Equal(t, "m1", fake.requests[0].Model)
 		assert.Equal(t, llm.EffortLow, fake.requests[0].Effort)
@@ -2141,7 +2142,7 @@ func TestCompactContext(t *testing.T) {
 		require.NoError(t, err1)
 		require.NoError(t, err2)
 		// when
-		err := agt.CompactContext(t.Context())
+		_, err := agt.CompactContext(t.Context())
 		_, err3 := agt.Process(t.Context(), "u3")
 		// then
 		require.NoError(t, err)
@@ -2170,7 +2171,7 @@ func TestCompactContext(t *testing.T) {
 		require.NoError(t, err2)
 		require.NoError(t, err3)
 		// when
-		err := agt.CompactContext(t.Context())
+		_, err := agt.CompactContext(t.Context())
 		// then
 		require.NoError(t, err)
 		summaryRequest, ok := fake.calls[len(fake.calls)-1][1].(llm.UserMessage)
@@ -2190,9 +2191,10 @@ func TestCompactContext(t *testing.T) {
 		}})
 		before := agt.Messages()
 		// when
-		err := agt.CompactContext(t.Context())
+		result, err := agt.CompactContext(t.Context())
 		// then
 		require.NoError(t, err)
+		assert.False(t, result)
 		assert.Equal(t, before, agt.Messages())
 		assert.Zero(t, fake.chatCalls)
 		assert.NotContains(t, fb.events, "ContextCompacted")
@@ -2210,9 +2212,10 @@ func TestCompactContext(t *testing.T) {
 		}})
 		before := agt.Messages()
 		// when
-		err := agt.CompactContext(t.Context())
+		result, err := agt.CompactContext(t.Context())
 		// then
 		assert.ErrorContains(t, err, "summary boom")
+		assert.False(t, result)
 		assert.Equal(t, before, agt.Messages())
 		assert.NotContains(t, fb.events, "ContextCompacted")
 		assert.ErrorContains(t, fb.compactionErr, "summary boom")

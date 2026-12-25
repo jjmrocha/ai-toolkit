@@ -381,7 +381,7 @@ func (a *Agent) compactIfNeeded(ctx context.Context, model string, effort llm.Ef
 		return
 	}
 
-	_ = a.compact(ctx, model, effort)
+	_, _ = a.compact(ctx, model, effort)
 }
 
 func (a *Agent) intercept(ctx context.Context, userInput string) Interception {
@@ -466,18 +466,17 @@ func toolMessage(call llm.ToolCall, result *llm.ToolMessage, err error) llm.Tool
 // CompactContext summarizes the conversation, keeping the system message and
 // the last turn as they are. The agent's current model and effort write the
 // summary. [Agent.Process] compacts on its own when the context window fills up;
-// call CompactContext to cut token cost sooner. It returns nil, and changes
-// nothing, when there is nothing to summarize. When the model call that writes
-// the summary fails, it leaves the conversation as it was and returns the
-// model's error.
-func (a *Agent) CompactContext(ctx context.Context) error {
+// call CompactContext to cut token cost sooner. compacted is false, and the
+// conversation stays as it was, when there is nothing to summarize or when the
+// model call that writes the summary fails. err is that call's error.
+func (a *Agent) CompactContext(ctx context.Context) (compacted bool, err error) {
 	return a.compact(ctx, a.modelInfo.Name, a.effort)
 }
 
-func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) error {
+func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) (bool, error) {
 	keepFrom := lastTurnStart(a.messages)
 	if keepFrom <= 1 {
-		return nil
+		return false, nil
 	}
 
 	request := []llm.Message{
@@ -488,11 +487,11 @@ func (a *Agent) compact(ctx context.Context, model string, effort llm.Effort) er
 	reply, err := a.llm.Chat(ctx, llm.ChatRequest{Model: model, Effort: effort, Messages: request})
 	if err != nil {
 		a.feedback.ContextCompactionFailed(err)
-		return err
+		return false, err
 	}
 
 	summary := llm.UserMessage{Content: summaryPrefix + reply.Content}
 	a.messages = slices.Concat([]llm.Message{a.messages[0], summary}, a.messages[keepFrom:])
 	a.feedback.ContextCompacted()
-	return nil
+	return true, nil
 }
