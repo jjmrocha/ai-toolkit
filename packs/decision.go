@@ -74,24 +74,22 @@ type levelProbability struct {
 	Probability float64 `json:"probability"`
 }
 
-// DecisionTools registers three tools in m that send one judgement call at a
-// time to the decision model behind client: "decision_yes_no" asks a
-// [decision.YesNo], "decision_choice" a [decision.Choice] and "decision_score"
-// a [decision.Score]. Each takes the input to judge and the question's
-// instructions, and returns JSON: the probability of yes; the option picked and
-// each option's probability; or the position across the levels and each
-// level's probability.
+// DecisionTools registers three tools in m that ask client one question at a
+// time:
 //
-// Everything the model puts in the input is sent to the decision
-// provider, and each call is billed on the whole input.
+//   - "decision_yes_no" asks a [decision.YesNo]
+//   - "decision_choice" asks a [decision.Choice]
+//   - "decision_score" asks a [decision.Score]
 //
-// A choice with fewer than two options or a repeated option, and a score with
-// fewer than two levels, fail with [decision.ErrInvalidQuestion] before the
-// provider is called. Errors from [decision.Decision.Ask] are returned unchanged.
+// Each tool takes the input to judge and the question, and returns the answer
+// and its probabilities as JSON. The whole input is sent to the decision
+// provider on every call.
 //
-// The caller owns client, so [ToolPack.Close] only unregisters. If one of the
-// tool names is already in m, DecisionTools returns [tools.ErrToolNameTaken] and
-// registers nothing.
+// A tool returns the errors of [decision.Decision.Ask]. It also returns
+// [decision.ErrInvalidQuestion] when a choice repeats an option.
+//
+// If one of the names is already in m, DecisionTools returns
+// [tools.ErrToolNameTaken] and registers nothing.
 func DecisionTools(m *tools.ToolBox, client *decision.Decision) (ToolPack, error) {
 	pack := &decisionPack{client: client}
 

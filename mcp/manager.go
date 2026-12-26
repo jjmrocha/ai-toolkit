@@ -10,10 +10,9 @@ import (
 	"github.com/jjmrocha/ai-toolkit/tools"
 )
 
-// Manager runs MCP servers by name against one [tools.ToolBox]. Add a server
-// with [Manager.Register], start and stop it with [Manager.Start] and
-// [Manager.Stop], and see which are running with [Manager.Status]. It is safe
-// for concurrent use.
+// Manager starts and stops MCP servers by name and keeps their tools in one
+// [tools.ToolBox]. Add a server with [Manager.Register], then start it with
+// [Manager.Start]. It is safe for concurrent use.
 type Manager struct {
 	toolBox *tools.ToolBox
 	configs map[string]ClientConfig
@@ -21,7 +20,8 @@ type Manager struct {
 	mu      sync.Mutex
 }
 
-// NewManager returns an empty [Manager] that registers each MCP's tools in tb.
+// NewManager returns a [Manager] with no servers. It registers the tools of
+// each server it starts in tb.
 func NewManager(tb *tools.ToolBox) *Manager {
 	return &Manager{
 		toolBox: tb,
@@ -30,8 +30,8 @@ func NewManager(tb *tools.ToolBox) *Manager {
 	}
 }
 
-// Close stops every running MCP and removes its tools from the
-// [tools.ToolBox]. Registrations are kept, so [Manager.Start] can start a
+// Close stops every running server and removes its tools from the
+// [tools.ToolBox]. The configurations are kept, so [Manager.Start] can start a
 // server again.
 func (m *Manager) Close() {
 	m.mu.Lock()
@@ -43,9 +43,10 @@ func (m *Manager) Close() {
 	}
 }
 
-// Register stores cfg under cfg.Name, replacing any config with that name. It
-// does not start the server. It returns [ErrNameRequired] or
-// [ErrCommandRequired] if cfg is incomplete, and then stores nothing.
+// Register stores cfg under cfg.Name and replaces any configuration with that
+// name. It does not start the server, and a server that is already running
+// keeps its old configuration. It returns [ErrNameRequired] or
+// [ErrCommandRequired], and stores nothing, when cfg is incomplete.
 func (m *Manager) Register(cfg ClientConfig) error {
 	if err := cfg.validate(); err != nil {
 		return err
@@ -59,7 +60,7 @@ func (m *Manager) Register(cfg ClientConfig) error {
 	return nil
 }
 
-// Status returns each registered MCP, sorted by name, and whether it is
+// Status returns the name of each registered server, sorted, and whether it is
 // running.
 func (m *Manager) Status() []Status {
 	m.mu.Lock()
@@ -79,9 +80,9 @@ func (m *Manager) Status() []Status {
 	return statuses
 }
 
-// Instructions returns the handshake instructions of the running MCPs, sorted
-// by name. MCPs that sent none, or are not running, are left out. It returns
-// nil when there are none.
+// Instructions returns the instructions that the running servers sent for the
+// model, sorted by server name. It leaves out servers that sent none, and
+// returns nil when there are no instructions.
 func (m *Manager) Instructions() []Instruction {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -109,11 +110,11 @@ func (m *Manager) Instructions() []Instruction {
 	return instructions
 }
 
-// Start launches the MCP registered under name and registers its tools in the
-// [tools.ToolBox]. A running client is reused; a dead one is replaced. ctx
-// bounds the handshake and the tools/list request. Other calls on the Manager
-// wait until the server has started. It returns [ErrMCPNotRegistered] when
-// nothing is registered under name, or the launch or registration error.
+// Start starts the server registered under name and adds its tools to the
+// [tools.ToolBox]. It does nothing when the server is already running. ctx
+// limits the startup, not the life of the server. Other Manager calls wait
+// until Start returns. It returns [ErrMCPNotRegistered] when no server is
+// registered under name, or the error from [NewClient].
 func (m *Manager) Start(ctx context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -142,9 +143,10 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	return nil
 }
 
-// Stop shuts down the MCP named name and removes its tools from the
-// [tools.ToolBox]. Its config is kept, so it can be started again. It returns
-// [ErrMCPNotRegistered] when nothing is registered under name.
+// Stop stops the server registered under name and removes its tools from the
+// [tools.ToolBox]. It does nothing when the server is not running. The
+// configuration is kept, so [Manager.Start] can start the server again. It
+// returns [ErrMCPNotRegistered] when no server is registered under name.
 func (m *Manager) Stop(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

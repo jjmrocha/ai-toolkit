@@ -12,10 +12,9 @@ import (
 	"github.com/jjmrocha/go-algo/token"
 )
 
-// Manager holds the sub-agents a program offers, by name. Add one with
-// [Manager.Register], list them with [Manager.Agents] and give one a task with
-// [Manager.Run]. [Manager.RunningCount] tells how many runs are in progress. It is
-// safe for concurrent use.
+// Manager holds sub-agents by name and runs them. Add one with
+// [Manager.Register] and give it a task with [Manager.Run]. It is safe for
+// concurrent use.
 type Manager struct {
 	mu       sync.RWMutex
 	agents   map[string]Config
@@ -33,9 +32,9 @@ func NewManager() *Manager {
 	}
 }
 
-// SetFeedback replaces the [Feedback] that receives the events of every run,
-// for example with a chat UI's own. A nil fb installs [NopFeedback], which is
-// the default. A run in progress keeps the Feedback it started with.
+// SetFeedback replaces the [Feedback] that receives the events of every run. A
+// nil fb installs [NopFeedback], the default. A run in progress keeps the
+// Feedback it started with.
 func (m *Manager) SetFeedback(fb Feedback) {
 	if fb == nil {
 		fb = NopFeedback{}
@@ -47,9 +46,9 @@ func (m *Manager) SetFeedback(fb Feedback) {
 	m.fb = fb
 }
 
-// SetDebugger sets d as the [Debugger] that receives the conversation and error
-// of every run, replacing the previous one. A nil d removes it, which is the
-// default. A run in progress keeps the Debugger it started with.
+// SetDebugger replaces the [Debugger] that receives the conversation of every
+// run. A nil d removes it. There is none by default. A run in progress keeps
+// the Debugger it started with.
 func (m *Manager) SetDebugger(d Debugger) {
 	if d == nil {
 		d = nopDebugger
@@ -61,13 +60,10 @@ func (m *Manager) SetDebugger(d Debugger) {
 	m.debugger = d
 }
 
-// Register stores cfg under cfg.Name, replacing any sub-agent with that name.
-// See [Config] for what each field means. A run in progress keeps the Config it
-// started with.
-//
-// Register returns [ErrNoName], registering nothing, when cfg.Name is empty. It
-// does not check cfg.LLM and cfg.Agent: [Manager.Run] returns the error when they
-// are not valid.
+// Register stores cfg under cfg.Name and replaces any sub-agent with that name.
+// A run in progress keeps the Config it started with. It returns [ErrNoName]
+// when cfg.Name is empty. It does not check the other fields: [Manager.Run]
+// returns an error when cfg.LLM or cfg.Agent is not valid.
 func (m *Manager) Register(cfg Config) error {
 	if cfg.Name == "" {
 		return ErrNoName
@@ -82,7 +78,7 @@ func (m *Manager) Register(cfg Config) error {
 }
 
 // Agents returns the name and description of every registered sub-agent, sorted
-// by name. It is empty when there are none.
+// by name.
 func (m *Manager) Agents() []Info {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -95,11 +91,9 @@ func (m *Manager) Agents() []Info {
 	})
 }
 
-// RunningCount returns how many runs are in progress, of all sub-agents together.
-// Two runs of the same sub-agent count as two. A run is counted from just before
-// its [Feedback.SubagentStarted] until just before its
-// [Feedback.SubagentFinished], so a [Feedback] that calls RunningCount in either
-// method gets the new number. It is 0 when nothing runs.
+// RunningCount returns how many runs are in progress, for all sub-agents
+// together. During [Feedback.SubagentStarted] the count includes the new run,
+// and during [Feedback.SubagentFinished] it no longer includes the ended one.
 func (m *Manager) RunningCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -107,25 +101,16 @@ func (m *Manager) RunningCount() int {
 	return m.running
 }
 
-// Run gives prompt to the sub-agent registered under name and returns its final
-// answer, which may be empty. It creates a new [agent.Agent] from the sub-agent's
-// [Config], starts a session with its prompt, tools and skills, sends prompt as
-// the first user message under ctx, and closes the session before it returns. So
-// the sub-agent sees nothing but prompt, and no conversation outlives the call.
+// Run gives prompt to the sub-agent registered under name, waits for its final
+// answer and returns it. The answer may be empty. Each run starts a new
+// conversation, so the sub-agent sees only its own prompt and this one.
 //
-// Runs can happen at the same time, also of the same sub-agent. Each run has its
-// own agent and its own copy of Config.ToolBox. The tool handlers are shared, so
-// they must be safe for concurrent use.
-//
-// Run reports the run's events to the manager's [Feedback]; see
-// [Manager.SetFeedback]. When a [Debugger] is set, Run also gives it the
-// conversation and the error, on success or failure; see [Manager.SetDebugger].
+// Runs can happen at the same time, also of the same sub-agent. They share the
+// tool handlers, which must be safe for concurrent use.
 //
 // Run returns [ErrNoPrompt] when prompt is empty, [ErrAgentNotFound] when no
-// sub-agent is registered under name, and the error from [agent.New] when it
-// cannot create the agent, such as [agent.ErrNoLLM]. In each case it does not
-// start the sub-agent. An error from [agent.Agent.Process], such as
-// [agent.ErrMaxIterations], is returned unchanged.
+// sub-agent is registered under name, or the error of [agent.New] or
+// [agent.Agent.Process], such as [agent.ErrMaxIterations].
 func (m *Manager) Run(ctx context.Context, name string, prompt string) (string, error) {
 	if prompt == "" {
 		return "", ErrNoPrompt

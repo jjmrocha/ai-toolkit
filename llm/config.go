@@ -1,19 +1,17 @@
 package llm
 
-// Config configures an [LLM]. Provider is required. APIKey is required for
-// OpenRouter and Anthropic, not for Ollama or llama.cpp. The model and the
-// reasoning effort are not part of it: each [ChatRequest] names its own.
+// Config configures an [LLM]. The model and the reasoning effort are not part
+// of it, because each [ChatRequest] names its own.
 type Config struct {
 	// Provider selects the LLM backend. Required.
 	Provider Provider
 	// BaseURL overrides the provider's default endpoint. Optional.
 	BaseURL string
-	// APIKey authenticates requests to the provider. Required for OpenRouter and
-	// Anthropic, and optional for llama.cpp: set it for a server that was started
-	// with an API key. Unused by Ollama.
+	// APIKey authenticates requests to the provider. Required for OpenRouter
+	// and Anthropic. For llama.cpp, set it only if the server was started with
+	// an API key. Ollama ignores it.
 	APIKey string `json:"-"`
-	// MaxTokens caps the tokens generated per response. When zero, OpenRouter,
-	// Ollama and llama.cpp send no cap, and Anthropic, which requires one, uses its
-	// own default.
+	// MaxTokens limits the tokens the model generates per reply. Zero means no
+	// limit is sent, except to Anthropic, which requires one and gets 64000.
 	MaxTokens int
 }

@@ -28,32 +28,32 @@ func yfinanceMCPConfig() mcp.ClientConfig {
 	}
 }
 
-// FinanceConfig holds the choices [FinanceTools] starts yfmcp with.
+// FinanceConfig configures [FinanceTools].
 type FinanceConfig struct {
 	// NoToolPrefix registers the tools under their own names, such as
-	// "yfinance_get_price_history", instead of
-	// "yfinance__yfinance_get_price_history". It sets
+	// "yfinance_get_price_history" instead of
+	// "yfinance__yfinance_get_price_history". See
 	// [mcp.ClientConfig.NoToolPrefix].
 	NoToolPrefix bool
 }
 
-// FinanceTools registers the tools of yfmcp (https://github.com/narumiruna/yfinance-mcp)
-// in m: market data from Yahoo Finance, including quotes, price history,
-// financial statements, analyst estimates, news, holders, funds, options and
-// screeners. The tools are named "yfinance__yfinance_<name>", or
-// "yfinance_<name>" when [FinanceConfig.NoToolPrefix] is set. It needs the uvx
-// executable on PATH and no API key. uvx runs a fixed release of the package,
-// not the latest. On its first run, uvx downloads Python 3.12 or newer and the
-// package's dependencies. Every symbol and search the model asks about is
-// sent to Yahoo.
+// FinanceTools registers the tools of yfmcp
+// (https://github.com/narumiruna/yfinance-mcp) in m. They read market data from
+// Yahoo Finance: quotes, price history, financial statements, analyst
+// estimates, news, holders, funds, options and screeners. Every symbol and
+// search from the model is sent to Yahoo.
 //
-// [ToolPack.Instructions] returns fixed guidance written for this pack, naming
-// the tools as they are registered.
+// It needs the uvx executable on PATH and no API key. uvx runs a fixed release
+// of yfmcp, not the latest. The first run downloads the package, its
+// dependencies and, if needed, Python 3.12 or newer.
 //
-// If registration fails, the server is stopped before FinanceTools returns.
-// With [FinanceConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when
-// one of the tool names is already in m. If the server dies later, its tools are
-// removed from m.
+// The tools are named "yfinance__yfinance_<name>", or "yfinance_<name>" when
+// [FinanceConfig.NoToolPrefix] is set.
+//
+// FinanceTools returns [tools.ErrToolNameTaken] when
+// [FinanceConfig.NoToolPrefix] is set and a name is already in m. On an error,
+// no server is left running. If the server stops later, its tools are removed
+// from m.
 func FinanceTools(ctx context.Context, m *tools.ToolBox, cfg FinanceConfig) (ToolPack, error) {
 	mcpConfig := yfinanceMCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix

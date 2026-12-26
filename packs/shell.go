@@ -31,12 +31,11 @@ you have for that rather than by printing or rewriting them with a command, and
 take each command from the user's instructions or the repository's own Makefile,
 README or CI configuration rather than inventing one.`
 
-// ShellConfig holds the choices [ShellTools] runs its commands with.
+// ShellConfig configures [ShellTools].
 type ShellConfig struct {
-	// Dir is the folder a command runs in when the call names none, and the
-	// folder a relative one in the call starts from. The tool's description
-	// shows it to the model. Empty means the program's current working
-	// directory.
+	// Dir is the folder commands run in when the call names none. A relative
+	// folder in the call starts from Dir. The model sees Dir in the tool's
+	// description. Empty means the current working directory.
 	Dir string
 }
 
@@ -53,18 +52,19 @@ func (p *shellPack) Instructions() *mcp.Instruction {
 }
 
 // ShellTools registers "shell_run" in m, which runs a command line with
-// /bin/sh. No server is started, so [ToolPack.Close] only unregisters. If
-// "shell_run" is already in m, ShellTools returns [tools.ErrToolNameTaken].
+// /bin/sh.
 //
-// Commands run with the program's authority: its whole filesystem, its
-// environment and any credentials in it. Register it only for a model you would
-// trust with a shell.
+// Commands run with the authority of the program over the whole filesystem, and
+// get its environment, with any credentials in it. Register the tool only for a
+// model you trust with a shell.
 //
-// The call picks the working directory, [ShellConfig.Dir] by default, and a
-// timeout of up to ten minutes, two by default. A command that runs past its timeout is stopped and the model is
-// told so, with the output so far; that is not an error. A command is stopped once
-// its output passes 1 MiB, and the result is marked truncated. The output kept can
-// reach 2 MiB.
+// The model can set the working directory and a timeout of up to ten minutes.
+// The defaults are [ShellConfig.Dir] and two minutes. A command that reaches
+// its timeout is stopped, and the model gets the output so far. A command that
+// writes more than 1 MiB is stopped, and the result is marked truncated. The
+// output kept can reach 2 MiB.
+//
+// If "shell_run" is already in m, ShellTools returns [tools.ErrToolNameTaken].
 func ShellTools(m *tools.ToolBox, cfg ShellConfig) (ToolPack, error) {
 	tool := llm.Tool{
 		Name: shellToolName,

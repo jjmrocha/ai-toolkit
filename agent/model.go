@@ -6,39 +6,37 @@ import (
 	"github.com/jjmrocha/ai-toolkit/llm"
 )
 
-// Metadata describes how one [Agent.Process] call was served.
+// Metadata describes one round of [Agent.Process].
 type Metadata struct {
-	// Stats is the final reply's token usage, not the whole round's.
+	// Stats is the token usage of the final reply, not of the whole round.
 	llm.Stats
-	// Iterations is the number of model calls before the final reply. Each one
-	// asked for tools.
+	// Iterations is the number of replies that asked for tools. The final reply
+	// is not counted.
 	Iterations int
 	// ToolCalls is the number of tool calls in the round, failed ones included.
 	ToolCalls int
-	// StopReason is the provider's own reason the final reply stopped, such as
-	// "end_turn" or "max_tokens". A reply cut short shows the provider's length
-	// limit value.
+	// StopReason is the reason the provider gave for the end of the final
+	// reply; see [llm.AssistantMessage.StopReason]. It shows whether a token
+	// limit cut the reply.
 	StopReason string
-	// Model is the id of the model that produced the final reply. Empty when
-	// the model client did not set it on the reply.
+	// Model is the id of the model that wrote the final reply. Empty when the
+	// [LLM] did not set it.
 	Model string
-	// Effort is the reasoning effort of the final reply. Empty when the model
-	// client did not set it on the reply.
+	// Effort is the reasoning effort of the final reply. Empty when the [LLM]
+	// did not set it.
 	Effort llm.Effort
-	// LLMDuration is the time spent in the round's model calls. It leaves out the
+	// LLMDuration is the time spent in the round's model calls, without the
 	// call that writes a compaction summary.
 	LLMDuration time.Duration
-	// ToolDuration is the time the round waited for its tools to finish. The
-	// tools of one reply run at the same time, so this is the wall time, not the
-	// sum of each call's time.
+	// ToolDuration is the time the round waited for tools. Tools that run at
+	// the same time are not added together.
 	ToolDuration time.Duration
 }
 
-// Response is what [Agent.Process] returns: the model's final answer and
-// [Metadata] on how it was produced.
+// Response is the result of [Agent.Process].
 type Response struct {
 	// Content is the final answer's text.
 	Content string
-	// Metadata is the round's token usage and timing.
+	// Metadata describes the round that produced the answer.
 	Metadata Metadata
 }

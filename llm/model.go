@@ -13,8 +13,8 @@ type ChatRequest struct {
 	Tools []Tool
 }
 
-// Tool describes a function the model may call. It is sent to the provider as a
-// definition and runs nothing itself.
+// Tool describes a function the model may call. It is only a definition: the
+// caller runs the function.
 type Tool struct {
 	// Name is the name the model calls the tool by.
 	Name string
@@ -30,11 +30,11 @@ type ModelInfo struct {
 	Provider Provider
 	// Name is the model's id, as passed to [LLM.ModelInfo].
 	Name string
-	// ContextSize is the model's context window, in tokens. For [ProviderOllama]
-	// it is the window the server uses for the model, when the server reports it,
-	// as it does for a model with num_ctx. Otherwise it is the model's maximum,
-	// and the server may use less. For [ProviderLlamaCpp] it is always the window
-	// the server uses.
+	// ContextSize is the model's context window, in tokens. For
+	// [ProviderLlamaCpp], it is the window the server uses. For
+	// [ProviderOllama], it is the window the server uses only when the server
+	// reports it, as it does for a model with num_ctx. Otherwise it is the
+	// model's maximum, and the server may use less.
 	ContextSize int
 	// Capabilities lists the features the model supports.
 	Capabilities Capabilities
@@ -46,11 +46,11 @@ type Capabilities struct {
 	// Tools is true when the model can call the tools passed to [LLM.Chat].
 	Tools bool
 	// Efforts lists the efforts the model accepts, from the least reasoning to
-	// the most. It is never empty: a model that cannot reason has only
-	// [EffortOff], and a model that cannot stop reasoning has no EffortOff, as on
-	// [ProviderAnthropic]. On [ProviderLlamaCpp] and [ProviderOpenRouter] it
-	// follows the levels the model offers, so a model with fewer than three
-	// levels lists fewer efforts.
+	// the most. It is never empty. A model that cannot reason has only
+	// [EffortOff]. A model that cannot stop reasoning, such as any on
+	// [ProviderAnthropic], does not have EffortOff. On [ProviderLlamaCpp] and
+	// [ProviderOpenRouter], a model with fewer than three reasoning levels
+	// lists fewer efforts.
 	Efforts []Effort
 	// Images is true when the model accepts images as input.
 	Images bool

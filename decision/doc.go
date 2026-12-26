@@ -1,12 +1,11 @@
-// Package decision is a client for decision models: models that answer
-// typed questions about a state with probabilities instead of text. Create a
-// [Decision] with [New] and call [Decision.Ask] with a [YesNo],
-// [Choice] or [Score] question. Each typed [Answer] carries the probabilities
-// behind it. The providers are OpenRouter, a local Ollama server and a llama.cpp
-// server.
+// Package decision is a client for decision models, which answer typed
+// questions about a text with probabilities. It works with OpenRouter, Ollama
+// and llama.cpp.
 //
-// What to do with an answer is up to the caller: the package reports the
-// probabilities and [ChoiceAnswer.Confidence] and applies no threshold. State
-// built from untrusted content can steer an answer just as it can steer a chat
-// model, so treat an answer as a model's advice, not as authorization.
+// Create a [Decision] with [New], then ask [YesNo], [Choice] or [Score]
+// questions with [Decision.Ask]. The package applies no threshold: the caller
+// decides how sure the model must be.
+//
+// Untrusted content in the state can influence an answer. Treat an answer as
+// advice, not as authorization.
 package decision

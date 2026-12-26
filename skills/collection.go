@@ -26,11 +26,9 @@ type skill struct {
 	files       []string
 }
 
-// Collection holds the skills a session may load. Fill it with [Collection.Add]
-// before giving it to an agent. Each skill is a folder with a SKILL.md whose
-// frontmatter has the skill's name and description.
-//
-// A Collection is safe for concurrent use.
+// Collection holds the skills a session may load. A skill is a folder with a
+// SKILL.md file. Add skills with [Collection.Add] before you give the
+// Collection to an agent. It is safe for concurrent use.
 type Collection struct {
 	mu             sync.RWMutex
 	skills         map[string]skill
@@ -45,16 +43,16 @@ func NewCollection() *Collection {
 	}
 }
 
-// Add reads path/SKILL.md and adds the skill under the name in its
-// frontmatter. It also lists the rest of the folder, once, so the model can
-// read those files later. A relative path is resolved against the current
-// working directory, so a later chdir does not move the skill.
+// Add adds the skill in the folder path, under the name in its SKILL.md. It
+// reads SKILL.md and lists the other files once, so it does not see later
+// changes to SKILL.md or new files. The skill keeps working if the program
+// changes its working directory.
 //
-// It returns [ErrSkillFolderNotFound] when path is not a directory,
-// [ErrNoSkillFile] when there is no SKILL.md, [ErrInvalidFrontmatter] when its
-// frontmatter cannot be read, [ErrNameRequired] or [ErrDescriptionRequired]
-// when the frontmatter lacks either, and [ErrDuplicateSkill] when the name is
-// taken.
+// It returns [ErrSkillFolderNotFound] when path is not a folder it can open,
+// [ErrNoSkillFile] when the folder has no SKILL.md, [ErrInvalidFrontmatter]
+// when the frontmatter is not valid, [ErrNameRequired] or
+// [ErrDescriptionRequired] when the frontmatter lacks that field, and
+// [ErrDuplicateSkill] when a skill with the same name was already added.
 func (c *Collection) Add(path string) error {
 	s, err := readSkill(path)
 	if err != nil {
@@ -116,13 +114,10 @@ func readSkill(path string) (skill, error) {
 	return s, nil
 }
 
-// AddClaudeSkill adds the skill in folder skillName of the user's Claude skills
-// folder, ~/.claude/skills, as [Collection.Add] would. skillName must be a
-// single folder name, so nothing outside that directory can be reached.
-//
-// It returns the errors [Collection.Add] does ([ErrSkillFolderNotFound] when
-// there is no such skill), [ErrInvalidSkillName] when skillName is not a single
-// folder name, and an error when the home directory cannot be found.
+// AddClaudeSkill adds the skill in the folder ~/.claude/skills/skillName, as
+// [Collection.Add] does. It returns [ErrInvalidSkillName] when skillName is not
+// a single folder name, an error when it cannot find the home directory, or an
+// error of [Collection.Add].
 func (c *Collection) AddClaudeSkill(skillName string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -139,9 +134,9 @@ func (c *Collection) AddClaudeSkill(skillName string) error {
 	return c.Add(path)
 }
 
-// Catalog returns the list of skill names and descriptions an agent adds to its
-// system message. It is sorted by name, so the prompt is the same for every
-// session built from the same collection. It is empty when there are no skills.
+// Catalog returns the names and descriptions of the skills, as the text an
+// agent adds to its system message. It is sorted by name, and empty when there
+// are no skills.
 func (c *Collection) Catalog() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -177,9 +172,8 @@ func (c *Collection) Skills() []string {
 	return slices.Sorted(maps.Keys(c.skills))
 }
 
-// Description returns the description of the skill called name, as its
-// SKILL.md frontmatter gives it. It reports false when the collection has no
-// skill of that name.
+// Description returns the description of the skill called name. It returns
+// false when there is no such skill.
 func (c *Collection) Description(name string) (string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

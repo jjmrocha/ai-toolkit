@@ -19,14 +19,12 @@ const (
 	initialLineBytes   = 4 * 1024
 )
 
-// ExitNotification is called once with the result of waiting on the process:
-// nil for a clean exit, otherwise the wait error. Get the exit status from it
-// with [errors.As] on an [os/exec.ExitError].
+// ExitNotification is called once when the process exits, with nil for a clean
+// exit or the wait error, such as an [os/exec.ExitError].
 type ExitNotification func(error)
 
-// ProcessConfig describes the process [NewProcess] launches. Path and Args run
-// through os/exec with no shell, so they are trusted input: take them from
-// operator configuration, never from an untrusted source.
+// ProcessConfig describes the process [NewProcess] starts. Path and Args run a
+// program directly, with no shell. Take them only from trusted configuration.
 type ProcessConfig struct {
 	// Path is the executable to launch.
 	Path string
@@ -34,27 +32,27 @@ type ProcessConfig struct {
 	Args []string
 	// Dir is the working directory. Empty means the caller's.
 	Dir string
-	// Env is the environment, as KEY=VALUE entries. Nil passes the caller's whole
-	// environment, credentials included; [InheritedEnv] builds a filtered one.
-	// Empty but not nil means no environment at all.
+	// Env is the environment, as KEY=VALUE entries. Nil passes the caller's
+	// whole environment, credentials included. [InheritedEnv] builds a filtered
+	// one.
 	Env []string
-	// IncludeStderr merges stderr into [Process.Output], in the order the process
-	// wrote it. When false, Output is stdout only and stderr is discarded.
+	// IncludeStderr adds stderr to [Process.Output], in the order the process
+	// wrote it. When false, stderr is discarded.
 	IncludeStderr bool
-	// AllowInput gives the process a stdin for [Process.Write]. Without it, stdin
-	// is the null device, so a read sees end of input at once.
+	// AllowInput gives the process a stdin for [Process.Write]. When false, the
+	// process reads end of input at once.
 	AllowInput bool
 	// MaxLineBytes splits a longer line into pieces of this size on
-	// [Process.Output], so one line cannot fill the memory. Zero means no limit.
+	// [Process.Output], to limit memory use. Zero means no limit.
 	MaxLineBytes int
 	// OnExit is called when the process exits, if not nil.
 	OnExit ExitNotification
 }
 
-// Process is a running child process whose stdout, and optionally stderr,
-// arrives line by line on [Process.Output]. Create one with [NewProcess] and
-// release it with [Process.Close]. A process whose output ends while it is still
-// running gets a grace period to exit, and is then stopped, as Close does.
+// Process is a running child process whose output arrives line by line on
+// [Process.Output]. Create one with [NewProcess] and release it with
+// [Process.Close]. A process that closes its output but does not exit is
+// stopped after a few seconds.
 type Process struct {
 	cmd        *exec.Cmd
 	allowInput bool
@@ -65,8 +63,8 @@ type Process struct {
 	closeOnce  sync.Once
 }
 
-// NewProcess launches the process and starts reading its output. The caller
-// must call [Process.Close], even if the process exits on its own.
+// NewProcess starts the process and reads its output. Always call
+// [Process.Close], even when the process exits on its own.
 func NewProcess(cfg ProcessConfig) (*Process, error) {
 	cmd := exec.Command(cfg.Path, cfg.Args...) //nolint:gosec // command and args are operator-provided configuration
 	cmd.Dir = cfg.Dir
@@ -192,11 +190,10 @@ func splitLines(maxBytes int) bufio.SplitFunc {
 	}
 }
 
-// Close stops the process and releases everything [NewProcess] started. An
-// exited process is reaped at once. A running one with a stdin first gets a
-// grace period to exit once its stdin closes. Then the process and every process
-// it started get SIGTERM, and after a second grace period SIGKILL. Close blocks
-// until the process is reaped. It is safe to call more than once.
+// Close stops the process and waits until it exits. It closes stdin, if there
+// is one, and gives the process time to exit. Then it sends SIGTERM to the
+// process and its children, and later SIGKILL. It is safe to call more than
+// once.
 func (p *Process) Close() {
 	p.closeOnce.Do(func() {
 		close(p.closing)
@@ -244,9 +241,8 @@ func (p *Process) Running() bool {
 
 // Write sends msg and a newline to the process's stdin. It returns
 // [ErrInvalidMessage] when msg has a newline, [ErrInputNotAllowed] when
-// [ProcessConfig.AllowInput] was not set, [ErrProcessClosed] once the process
-// has exited or Close was called, and ctx's error when ctx ends before the
-// message is sent.
+// [ProcessConfig.AllowInput] is false, [ErrProcessClosed] when the process has
+// exited or is closing, or the error of ctx when ctx ends first.
 func (p *Process) Write(ctx context.Context, msg string) error {
 	if !p.allowInput {
 		return fmt.Errorf("%w: the process was built without a stdin", ErrInputNotAllowed)
@@ -268,9 +264,8 @@ func (p *Process) Write(ctx context.Context, msg string) error {
 	}
 }
 
-// Output returns the channel of output lines, without newlines. A line longer than
-// [ProcessConfig.MaxLineBytes] arrives in pieces. The channel is closed when the
-// output ends.
+// Output returns the channel of output lines, without newlines. The channel is
+// closed when the output ends.
 func (p *Process) Output() <-chan string {
 	return p.incoming
 }

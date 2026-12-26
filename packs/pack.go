@@ -13,19 +13,15 @@ const (
 	uvxCommand = "uvx"
 )
 
-// ToolPack owns the tools one constructor registered, and whatever serves them.
+// ToolPack is a set of registered tools, with the server behind them, if any.
 type ToolPack interface {
-	// Close removes the pack's tools and stops the server behind them, if any.
-	// It removes them by name, so it also removes a tool that replaced one of
-	// them. It is safe to call more than once. A pack backed by its own process
-	// that is dropped without Close leaves that process running until the program
-	// exits.
+	// Close removes the tools of the pack and stops its server, if any. Without
+	// Close, the server runs until the program exits. Close removes tools by
+	// name, so it also removes a tool that replaced one of them. It is safe to
+	// call more than once.
 	Close() error
-	// Instructions returns usage guidance for the model, labeled by
-	// [mcp.Instruction.Name], or nil if the pack has none. It complements the tool
-	// descriptions. A pack served by an MCP server returns the server's handshake
-	// instructions or text written for the pack. The other packs return text
-	// written for the pack, except [SubAgentTools], which has none.
+	// Instructions returns guidance for the model on how to use the tools, or
+	// nil when the pack has none. Add it to the system prompt yourself.
 	Instructions() *mcp.Instruction
 }
 

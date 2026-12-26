@@ -1,4 +1,3 @@
-// Package context adds to the standard [context] package. [WithDefaultTimeout]
-// gives a context without a deadline a default one, and leaves an existing
-// deadline alone.
+// Package context adds to the standard [context] package a default timeout that
+// keeps an existing deadline.
 package context

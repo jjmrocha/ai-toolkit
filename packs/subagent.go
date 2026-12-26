@@ -33,22 +33,19 @@ func (p *subagentPack) Instructions() *mcp.Instruction {
 	return nil
 }
 
-// SubAgentTools registers one tool in m, "subagent", that hands a task to one of
-// the sub-agents in manager and returns its final answer. The tool takes the
-// sub-agent's name and the prompt, and runs them through
-// [subagent.Manager.Run], so the call blocks until the sub-agent answers. When
-// the sub-agent ends without text, the tool returns a sentence that says so.
+// SubAgentTools registers one tool in m, "subagent", which gives a task to a
+// sub-agent of manager and returns its final answer. The call blocks until the
+// sub-agent answers; see [subagent.Manager.Run].
 //
-// The tool's description lists the sub-agents registered in manager when
-// SubAgentTools is called, by name and description, and is not updated
-// afterwards. Register every sub-agent first. To change the set, close the pack
-// and call SubAgentTools again. It returns [ErrNoAgents] when manager has none.
+// The tool's description lists the sub-agents in manager and is not updated
+// later, so register every sub-agent first. To change the list, close the pack
+// and call SubAgentTools again.
 //
-// Do not give a sub-agent m as its ToolBox. It would see this tool, and could
-// start sub-agents with no limit.
+// Do not use m as the ToolBox of a sub-agent. The sub-agent could then start
+// more sub-agents with no limit.
 //
-// The caller owns manager, so [ToolPack.Close] only unregisters. If "subagent"
-// is already in m, SubAgentTools returns [tools.ErrToolNameTaken].
+// SubAgentTools returns [ErrNoAgents] when manager has no sub-agents, and
+// [tools.ErrToolNameTaken] when "subagent" is already in m.
 func SubAgentTools(m *tools.ToolBox, manager *subagent.Manager) (ToolPack, error) {
 	agents := manager.Agents()
 	if len(agents) == 0 {

@@ -74,13 +74,13 @@ const serenaName = "serena"
 
 // CodingConfig holds the choices [CodingTools] starts Serena with.
 type CodingConfig struct {
-	// Project is the project Serena activates at startup and keeps active. It
-	// is required: [CodingTools] returns [ErrNoProject] when it is empty.
+	// Project is the project Serena works on: its path, or a name Serena knows.
+	// Required.
 	Project string
-	// ReadOnly registers only Serena's reading and navigation tools.
+	// ReadOnly registers only the tools that read and navigate code.
 	ReadOnly bool
-	// NoToolPrefix registers Serena's tools under their own names, such as
-	// "find_symbol", instead of "serena__find_symbol". It sets
+	// NoToolPrefix registers the tools under their own names, such as
+	// "find_symbol" instead of "serena__find_symbol". See
 	// [mcp.ClientConfig.NoToolPrefix].
 	NoToolPrefix bool
 }
@@ -124,39 +124,27 @@ func serenaMCPConfig(cfg CodingConfig) mcp.ClientConfig {
 }
 
 // CodingTools registers the tools of Serena (https://github.com/oraios/serena)
-// in m: symbol-aware navigation and editing, diagnostics, file access and
-// read-only queries against other projects. The tools carry a "serena__"
-// prefix, unless [CodingConfig.NoToolPrefix] is set. It needs the uvx
-// executable on PATH and no API key. uvx runs a fixed release of Serena, not
-// the latest.
+// in m. They navigate and edit the code of one project by symbol, report
+// diagnostics, and read files. The model cannot switch to another project, but
+// "query_project" can read one that Serena knows.
 //
-// There is no shell. Serena's own is excluded, so a model that builds or runs
-// code also needs [ShellTools].
+// It needs the uvx executable on PATH and no API key. uvx runs a fixed release
+// of Serena, not the latest.
+//
+// The tool names start with "serena__", unless [CodingConfig.NoToolPrefix] is
+// set. Serena's shell tool is left out, so a model that builds or runs code
+// also needs [ShellTools].
 //
 // With [CodingConfig.ReadOnly], only these tools are registered: "read_file",
 // "list_dir", "find_file", "search_for_pattern", "get_symbols_overview",
 // "find_symbol", "find_referencing_symbols", "find_implementations",
 // "find_declaration", "get_diagnostics_for_file", "list_queryable_projects" and
-// "query_project". A tool Serena adds later stays out, so a newer Serena
-// release cannot bring in a new editing tool. "query_project" stays, and Serena
-// runs only its read tools through it.
+// "query_project".
 //
-// [CodingConfig.Project] is activated at startup and stays the active project;
-// the model cannot switch to another. It returns [ErrNoProject] when the
-// project is empty. "query_project" runs a read-only tool against another
-// project Serena knows; its symbolic tools need Serena's project server
-// running, its file and search tools do not.
-//
-// [ToolPack.Instructions] returns fixed guidance written for this pack, naming
-// the project, stating that Serena counts lines from 0, and, unless read-only,
-// how to edit. It names the tools as they are registered. With the prefix, it
-// also tells the model that "serena__query_project" takes a tool's name
-// without the prefix.
-//
-// If registration fails, the server is stopped before CodingTools returns.
-// With [CodingConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when
-// one of Serena's tool names is already in m. If the server dies later, its
-// tools are removed from m.
+// CodingTools returns [ErrNoProject] when [CodingConfig.Project] is empty, and
+// [tools.ErrToolNameTaken] when [CodingConfig.NoToolPrefix] is set and a name
+// is already in m. On an error, no server is left running. If the server stops
+// later, its tools are removed from m.
 func CodingTools(ctx context.Context, m *tools.ToolBox, cfg CodingConfig) (ToolPack, error) {
 	if cfg.Project == "" {
 		return nil, ErrNoProject

@@ -17,12 +17,12 @@ var (
 	// ErrNoQuestions is returned by [Decision.Ask] when Request.Questions
 	// is empty.
 	ErrNoQuestions = errors.New("no questions")
-	// ErrInvalidQuestion is returned by [Decision.Ask], before calling the
-	// provider, when a question is not a [YesNo], [Choice] or [Score] value, a
-	// [YesNo] describes one answer but not the other, a [Choice] has fewer than
-	// two options or a [Score] fewer than two levels.
+	// ErrInvalidQuestion is returned by [Decision.Ask], before it calls the
+	// provider, for a [YesNo] that describes only one answer, a [Choice] with
+	// fewer than two options, a [Score] with fewer than two levels, or a value
+	// of any other type.
 	ErrInvalidQuestion = errors.New("invalid question")
-	// ErrMissingAnswer is returned by [Decision.Ask] when the provider leaves a
-	// question unanswered.
+	// ErrMissingAnswer is returned by [Decision.Ask] when the provider does not
+	// answer a question.
 	ErrMissingAnswer = errors.New("missing answer")
 )

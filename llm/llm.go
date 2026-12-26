@@ -9,18 +9,18 @@ import (
 
 const modelInfoCapacity = 16
 
-// LLM is a client for one provider. It holds no model or reasoning effort:
-// each [ChatRequest] names its own. Create one with [New]. It is safe for
-// concurrent use.
+// LLM is a client for one provider. Create one with [New]. One LLM serves every
+// model of the provider, because each [ChatRequest] names its own model and
+// effort. It is safe for concurrent use.
 type LLM struct {
 	provider  llmProvider
 	modelInfo *cache.LRUProvider[string, ModelInfo]
 }
 
-// New creates an [LLM] for the provider named in cfg. It returns
-// [ErrMissingProvider] when Config.Provider is empty and
-// [ErrUnsupportedProvider] for an unknown provider, or the provider's own
-// error, such as [ErrMissingAPIKey]. New sends no request.
+// New creates an [LLM] for the provider named in cfg. It sends no request. It
+// returns [ErrMissingProvider] when Config.Provider is empty,
+// [ErrUnsupportedProvider] when the provider is unknown, and [ErrMissingAPIKey]
+// when the provider needs an API key and Config.APIKey is empty.
 func New(cfg Config) (*LLM, error) {
 	if cfg.Provider == "" {
 		return nil, ErrMissingProvider
@@ -52,19 +52,17 @@ func newLLM(provider llmProvider) (*LLM, error) {
 	return &LLM{provider: provider, modelInfo: cache}, nil
 }
 
-// Chat sends request.Messages to request.Model, with request.Effort and
-// request.Tools, and returns its reply. The reply's Model and Effort hold the
-// values the request named, with an empty effort turned into [EffortOff]. It
-// returns [ErrMissingModel] when request.Model is empty and [ErrInvalidEffort]
-// for an unknown effort, without sending a request, or the provider's error.
+// Chat sends request to the model and returns the complete reply. It returns
+// [ErrMissingModel] when request.Model is empty, [ErrInvalidEffort] when
+// request.Effort is unknown, or the provider's error.
 //
-// Chat retries a request up to 5 times when the provider limits the rate or
-// answers with a server error. It fails when a reply takes more than 5 minutes to start, or
-// stops sending data for 5 minutes. Use ctx to set a shorter limit.
+// Chat retries up to 5 times when the provider limits the rate or answers with
+// a server error. It fails when the reply takes more than 5 minutes to start,
+// or sends no data for 5 minutes. Use ctx to set a shorter limit.
 //
-// On [ProviderLlamaCpp] each call first asks the server for the model's
-// details, to choose the reasoning level that matches the effort, so it can
-// return the same errors as [LLM.ModelInfo].
+// On [ProviderLlamaCpp], Chat first asks the server for the model's reasoning
+// levels, so it returns [ErrModelNotFound] when the server does not have the
+// model.
 func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage, error) {
 	if request.Model == "" {
 		return nil, ErrMissingModel
@@ -85,16 +83,17 @@ func (l *LLM) Chat(ctx context.Context, request ChatRequest) (*AssistantMessage,
 	return reply, nil
 }
 
-// ModelInfo asks the provider for the provider, id, context window and
-// [Capabilities] of model. Only an id not looked up before sends a request, and
-// concurrent lookups of one id share it. It returns [ErrMissingModel] for an
-// empty id, the provider's error, such as [ErrModelNotFound] or
-// [ErrMissingContextLength], which names the model, or ctx's error when ctx ends
-// first. Errors are not kept, so a later call asks again.
+// ModelInfo returns the details of model. It asks the provider and remembers
+// the answer for the 16 models used last. Errors are not remembered.
 //
-// On [ProviderLlamaCpp] the request makes the server load the model, which can
-// take a while. A server started with one fixed model ignores the id and returns
-// the details of that model.
+// It returns [ErrMissingModel] when model is empty, [ErrModelNotFound] when the
+// provider does not offer the model, [ErrMissingContextLength] when the
+// provider reports no context window, the provider's error, or the error of ctx
+// when ctx ends first.
+//
+// On [ProviderLlamaCpp], the request makes the server load the model, which can
+// take a while. A server started with one fixed model ignores the id and
+// returns the details of that model.
 func (l *LLM) ModelInfo(ctx context.Context, model string) (ModelInfo, error) {
 	if model == "" {
 		return ModelInfo{}, ErrMissingModel

@@ -1,24 +1,20 @@
-// Package skills gives a model instructions it loads only when it needs them. A
-// [Collection] holds the skills a session may use, added one folder at a time
-// with [Collection.Add]. Each folder has a SKILL.md: frontmatter with the
-// skill's name and description, then the instructions.
+// Package skills gives a model instructions that it loads only when it needs
+// them. A skill is a folder with a SKILL.md file: frontmatter with a name and a
+// description, then the instructions. Add skill folders to a [Collection] with
+// [Collection.Add].
 //
-// Only names and descriptions reach the model up front, in the catalog an agent
-// appends to its system message (see [Collection.Catalog]). The model gets the
-// rest through the three tools [Collection.RegisterTools] adds: "skill_load"
-// returns a skill's instructions and the list of files it ships,
-// "skill_load_file" returns one of those files, and "skill_execute_file" runs
-// one and returns its output.
+// The system message gets only the names and descriptions.
+// [Collection.RegisterTools] adds three tools that give the model the rest:
 //
-// A script run by "skill_execute_file" is stopped after two minutes, unless the
-// caller's context already has a deadline, which is kept. A script stopped after
-// two minutes returns its output so far.
+//   - "skill_load" returns the instructions and the list of the skill's files
+//   - "skill_load_file" returns one of those files
+//   - "skill_execute_file" runs one of those files and returns its output
 //
-// A skill folder is trusted input, like an MCP server command: what
-// "skill_execute_file" runs has the program's authority over the filesystem. It
-// gets a filtered environment, without the credentials in the program's own,
-// but it can still read credential files on disk.
+// "skill_execute_file" stops a script after two minutes, or at the deadline of
+// the caller's context if it has one. It also stops a script that writes more
+// than 1 MiB.
 //
-// Nothing is discovered automatically. A skill reaches a model only because the
-// caller added its folder.
+// Add only skill folders you trust. Scripts run with the authority of the
+// program over the whole filesystem. They get a filtered environment, without
+// the program's credentials, but they can still read credential files on disk.
 package skills

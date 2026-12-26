@@ -30,11 +30,10 @@ const (
 
 const defaultExecuteTimeout = 2 * time.Minute
 
-// RegisterTools adds three tools to tb: "skill_load", "skill_load_file" and
-// "skill_execute_file", which load a skill's instructions, read the files it
-// ships, and run them. The names are reserved: a tool already registered under
-// one of them is replaced. It adds nothing when the collection is empty.
-// [Collection.UnregisterTools] removes them.
+// RegisterTools adds the "skill_load", "skill_load_file" and
+// "skill_execute_file" tools to tb, and replaces any tools with those names. It
+// adds nothing when the collection is empty. [Collection.UnregisterTools]
+// removes them.
 func (c *Collection) RegisterTools(tb *tools.ToolBox) {
 	if len(c.Skills()) == 0 {
 		return
@@ -75,8 +74,8 @@ func (c *Collection) RegisterTools(tb *tools.ToolBox) {
 	_ = tb.Add(executeFileTool, c.executeSkillFile)
 }
 
-// UnregisterTools removes the three tools from tb and nothing else. It does
-// nothing if they are not registered.
+// UnregisterTools removes the three tools of [Collection.RegisterTools] from
+// tb. It does nothing when they are not there.
 func (c *Collection) UnregisterTools(tb *tools.ToolBox) {
 	tb.Remove(loadToolName)
 	tb.Remove(loadFileToolName)

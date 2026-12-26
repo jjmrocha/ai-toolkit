@@ -1,19 +1,23 @@
 package llm
 
-// Effort sets how much the model reasons ("thinks") before it answers. The
-// values are relative levels: each provider maps them onto its own scale, so
-// the same Effort is sent as different values to different providers.
-// [LLM.Chat] treats an empty Effort as [EffortOff].
+// Effort sets how much the model reasons before it answers. Each provider gets
+// its own equivalent of the level. An empty Effort means [EffortOff].
 type Effort string
 
 const (
-	// EffortOff asks for as little reasoning as the provider allows. OpenRouter and
-	// Ollama turn reasoning off. For a model whose [Capabilities.Efforts] has no
-	// EffortOff, OpenRouter rejects it and Ollama uses the model's lowest level.
-	// llama.cpp asks the model not to reason, but some models still do, and a
-	// model with no off level uses its default, which can be more than
-	// [EffortLow]. Anthropic has no off switch that is safe with tool calls, so it
-	// gets its lowest level, as with EffortLow.
+	// EffortOff asks for as little reasoning as the provider allows:
+	//
+	//   - OpenRouter turns reasoning off, and rejects the request when the
+	//     model cannot stop reasoning.
+	//   - Ollama turns reasoning off, or uses the lowest level when the model
+	//     cannot stop reasoning.
+	//   - Anthropic uses the same level as [EffortLow], because turning
+	//     reasoning off is not safe with tool calls.
+	//   - llama.cpp asks the model not to reason, but some models still do. A
+	//     model with no off level uses its default, which can be more than
+	//     [EffortLow].
+	//
+	// [Capabilities.Efforts] tells whether a model accepts EffortOff.
 	EffortOff Effort = "off"
 	// EffortLow requests a small amount of reasoning.
 	EffortLow Effort = "low"

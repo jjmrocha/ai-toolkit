@@ -1,18 +1,18 @@
 package mcp
 
-// Status is one registered MCP and whether it is running, as returned by
-// [Manager.Status].
+// Status tells whether a registered server is running. [Manager.Status] returns
+// it.
 type Status struct {
-	// Name is the MCP's registered name.
+	// Name is the server's [ClientConfig.Name].
 	Name string
-	// Active is true while the MCP's process is running.
+	// Active is true while the server is running.
 	Active bool
 }
 
-// Instruction is usage guidance for a model, labeled with the name of the MCP
-// server or tool pack it came from.
+// Instruction is guidance for a model on how to use the tools of an MCP server
+// or a tool pack.
 type Instruction struct {
-	// Name is the registered name of the MCP server, or the name of the tool pack.
+	// Name is the name of the MCP server or the tool pack.
 	Name string
 	// Text is the guidance.
 	Text string

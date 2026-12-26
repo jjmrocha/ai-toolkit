@@ -20,28 +20,26 @@ func donsetchMCPConfig() mcp.ClientConfig {
 	}
 }
 
-// WebConfig holds the choices [WebTools] starts DonSeTch with.
+// WebConfig configures [WebTools].
 type WebConfig struct {
 	// NoToolPrefix registers the tools under their own names, such as
-	// "web_search", instead of "donsetch__web_search". It sets
+	// "web_search" instead of "donsetch__web_search". See
 	// [mcp.ClientConfig.NoToolPrefix].
 	NoToolPrefix bool
 }
 
-// WebTools registers web search, page fetching and site crawling in m, served
-// by DonSeTch (https://github.com/dondai44423/donsetch). It needs the npx
-// executable on PATH and no API key. npx runs a fixed release of the package,
-// not the latest. On its first run, the package downloads DonSeTch's prebuilt
-// binary from GitHub. The tools are "donsetch__web_search",
-// "donsetch__web_fetch" and "donsetch__web_crawl", or "web_search", "web_fetch"
-// and "web_crawl" when [WebConfig.NoToolPrefix] is set. DonSeTch's
-// "web_screenshot" tool is left out, because an image result reaches the model
-// only as a placeholder.
+// WebTools registers three tools of DonSeTch
+// (https://github.com/dondai44423/donsetch) in m: "donsetch__web_search",
+// "donsetch__web_fetch" and "donsetch__web_crawl". DonSeTch's screenshot tool
+// is left out, because the model cannot see images from tools.
 //
-// If registration fails, the server is stopped before WebTools returns. With
-// [WebConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when one of
-// the tool names is already in m. If the server dies later, its tools are
-// removed from m.
+// It needs the npx executable on PATH and no API key. npx runs a fixed release
+// of DonSeTch, not the latest. The first run also downloads a prebuilt binary
+// from GitHub.
+//
+// WebTools returns [tools.ErrToolNameTaken] when [WebConfig.NoToolPrefix] is
+// set and a name is already in m. On an error, no server is left running. If
+// the server stops later, its tools are removed from m.
 func WebTools(ctx context.Context, m *tools.ToolBox, cfg WebConfig) (ToolPack, error) {
 	mcpConfig := donsetchMCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix

@@ -15,7 +15,7 @@ const (
 )
 
 // Message is a chat message. Only the message types in this package implement
-// it, so the set of roles is closed. Role returns the message's role.
+// it. Role returns the message's role.
 type Message interface {
 	Role() RoleName
 	isMessage()
@@ -55,29 +55,26 @@ func (UserMessage) Role() RoleName {
 
 func (UserMessage) isMessage() {}
 
-// AssistantMessage is a reply from the model. It may ask for tool calls, and
-// carries token usage when [LLM.Chat] returns it.
+// AssistantMessage is a reply from the model. Only a message returned by
+// [LLM.Chat] has Stats, StopReason, Model and Effort.
 type AssistantMessage struct {
 	// Content is the reply text, empty when the model only asked for tool calls.
 	Content string
-	// ToolCalls are the tools the model asks the caller to run before it goes on.
-	// Empty for a final answer.
+	// ToolCalls are the tools the model asks the caller to run. Empty for a
+	// final answer.
 	ToolCalls []ToolCall
-	// Stats is the token usage of the request that produced this message, zero
-	// when [LLM.Chat] did not produce it.
+	// Stats is the token usage of the request that produced this message.
 	Stats Stats
 
-	// StopReason is the provider's own reason the model stopped, such as
-	// Anthropic's "end_turn" or "max_tokens", OpenRouter's and llama.cpp's "stop" or
-	// "length", or Ollama's "stop". Empty when [LLM.Chat] did not produce the
-	// message.
+	// StopReason is the reason the provider gave for the end of the reply, in
+	// the provider's own words. For example, Anthropic uses "end_turn" and
+	// "max_tokens", and OpenRouter and llama.cpp use "stop" and "length".
 	StopReason string
 
-	// Model is the id of the model the request named. Empty when [LLM.Chat] did
-	// not produce the message.
+	// Model is the id of the model named in the request.
 	Model string
-	// Effort is the reasoning effort the request named, with an empty effort
-	// turned into [EffortOff]. Empty when [LLM.Chat] did not produce the message.
+	// Effort is the effort named in the request, or [EffortOff] when it was
+	// empty.
 	Effort Effort
 
 	raw any
@@ -85,27 +82,26 @@ type AssistantMessage struct {
 
 // ToolCall is the model's request to run a [Tool].
 type ToolCall struct {
-	// ID correlates the call with its [ToolMessage] result.
+	// ID links the call to its [ToolMessage].
 	ID string
 	// Name is the tool's name.
 	Name string
-	// Arguments are the decoded arguments the model passed.
+	// Arguments are the arguments from the model, decoded from JSON.
 	Arguments map[string]any
 }
 
 // Stats is the token usage of one response.
 type Stats struct {
-	// PromptTokens is the number of tokens in the request, including any read from
-	// or written to the prompt cache.
+	// PromptTokens is the number of tokens in the request, cached ones
+	// included.
 	PromptTokens int
 	// OutputTokens is the number of tokens generated in the response.
 	OutputTokens int
-	// TotalTokens is the number of tokens in the request and the response
-	// together.
+	// TotalTokens is the number of tokens in the request and the response.
 	TotalTokens int
-	// CacheWriteTokens is the number of prompt tokens written to the prompt cache.
-	// Zero when the provider does not report it, as with [ProviderOllama] and
-	// [ProviderLlamaCpp].
+	// CacheWriteTokens is the number of prompt tokens written to the prompt
+	// cache. Always zero for [ProviderOllama] and [ProviderLlamaCpp], which do
+	// not report it.
 	CacheWriteTokens int
 	// CacheReadTokens is the number of prompt tokens read from the prompt cache.
 	// Zero when the provider does not report it.
@@ -119,9 +115,9 @@ func (AssistantMessage) Role() RoleName {
 
 func (AssistantMessage) isMessage() {}
 
-// ToolMessage returns the result of a [ToolCall] to the model. OpenRouter,
-// Anthropic and llama.cpp match it to the call by ID and Ollama by tool name, so
-// it carries both.
+// ToolMessage gives the result of a [ToolCall] to the model. Set both
+// ToolCallID and ToolName, because Ollama matches the result by name and the
+// other providers match it by ID.
 type ToolMessage struct {
 	// ToolCallID is the ID of the [ToolCall].
 	ToolCallID string

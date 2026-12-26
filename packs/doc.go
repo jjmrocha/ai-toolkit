@@ -1,23 +1,19 @@
-// Package packs registers ready-made tool bundles in a [tools.ToolBox]. Each
-// constructor returns a [ToolPack] whose Close removes the tools again and stops
-// whatever serves them.
+// Package packs registers ready-made tools in a [tools.ToolBox]. Each function
+// returns a [ToolPack], and its Close removes the tools again.
 //
-// [WebTools] (web search, page fetching, site crawling), [CodingTools]
-// (symbol-aware code navigation and editing), [ThinkingTools] (step-by-step
-// reasoning the model can revise and branch), [LibraryTools] (current
-// documentation for libraries and frameworks) and [FinanceTools] (market data
-// from Yahoo Finance) are served by an MCP server the pack launches and owns.
+// These packs start an MCP server, and Close stops it:
 //
-// [ShellTools], [FileTools] and [DateTools] run inside the program, so their
-// Close only unregisters. [ShellTools] is the shell the coding pack leaves out.
-// [FileTools] works on files under one folder it cannot leave. [DateTools] gives
-// the model the date, the time of day and the host's zone.
+//   - [WebTools]: web search, page fetching and site crawling
+//   - [CodingTools]: code navigation and editing by symbol
+//   - [ThinkingTools]: step-by-step reasoning the model can revise and branch
+//   - [LibraryTools]: current documentation for libraries and frameworks
+//   - [FinanceTools]: market data from Yahoo Finance
 //
-// [DecisionTools] sends one judgement call at a time to a decision model
-// the caller supplies, and returns probabilities. Its Close also only
-// unregisters; the client stays the caller's.
+// These packs run inside the program:
 //
-// [SubAgentTools] hands a task to one of the sub-agents in a [subagent.Manager]
-// the caller supplies, and returns its final answer. Its Close only unregisters
-// too; the manager stays the caller's.
+//   - [ShellTools]: a shell command runner
+//   - [FileTools]: the files in one folder, and nothing outside it
+//   - [DateTools]: the date, the time of day and the time zone
+//   - [DecisionTools]: questions to a [decision.Decision]
+//   - [SubAgentTools]: tasks for the sub-agents of a [subagent.Manager]
 package packs

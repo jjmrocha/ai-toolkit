@@ -18,8 +18,8 @@ var (
 	// ErrInvalidEffort is returned by [LLM.Chat] and [Effort.Normalize] when the
 	// effort is not a known [Effort].
 	ErrInvalidEffort = errors.New("invalid effort")
-	// ErrModelNotFound is returned by [LLM.ModelInfo] when the provider does not
-	// offer the model.
+	// ErrModelNotFound is returned by [LLM.ModelInfo] when the provider does
+	// not offer the model. On [ProviderLlamaCpp], [LLM.Chat] returns it too.
 	ErrModelNotFound = errors.New("model not found")
 	// ErrMissingContextLength is returned by [LLM.ModelInfo] when the provider
 	// reports no context length for the model.

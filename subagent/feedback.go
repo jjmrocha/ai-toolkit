@@ -1,32 +1,34 @@
 package subagent
 
-// Feedback receives the events of every sub-agent run, so a caller can follow
-// progress while the run blocks. Every event carries the sub-agent's name and the
-// sessionID of the run. The sessionID is never empty. It is the same in all events
-// of one run and different for every run, so it tells apart runs of the same
+// Feedback receives the events of every run, so a caller can follow its
+// progress. Install one with [Manager.SetFeedback]. The default is
+// [NopFeedback].
+//
+// Every event carries the name of the sub-agent and the sessionID of the run.
+// Each run has a different sessionID, so it tells apart runs of the same
 // sub-agent.
 //
-// Install a Feedback with [Manager.SetFeedback]; [NewManager] installs
-// [NopFeedback]. Methods are called from inside [Manager.Run]. Runs can happen at
-// the same time, so the methods must be safe for concurrent use, and they must
-// not block.
+// [Manager.Run] waits for each method, so methods must not block. Runs can
+// happen at the same time, so methods must be safe for concurrent use.
 type Feedback interface {
-	// SubagentStarted fires when [Manager.Run] starts a run, after it has
-	// accepted the prompt, found the sub-agent and created its agent.
+	// SubagentStarted fires when a run starts. It does not fire when
+	// [Manager.Run] fails before the sub-agent starts, such as for an unknown
+	// name.
 	SubagentStarted(sessionID, agentName string)
-	// SubagentFinished fires once after each [Feedback.SubagentStarted]. err is
-	// nil on success, or the error [Manager.Run] returns.
+	// SubagentFinished fires when a run ends, once for each
+	// [Feedback.SubagentStarted]. err is the error [Manager.Run] returns, or
+	// nil.
 	SubagentFinished(sessionID, agentName string, err error)
-	// ToolCalled fires just before the sub-agent runs the named tool.
+	// ToolCalled fires just before the sub-agent runs a tool.
 	ToolCalled(sessionID, agentName, toolName string)
-	// TokensUsed fires after each response of the sub-agent, the final answer
-	// included. totalTokens is that response's total. cacheReadTokens is the part
-	// of that response's prompt read from the prompt cache.
+	// TokensUsed fires after each reply of the sub-agent, the final answer
+	// included, with the tokens of that reply. cacheReadTokens is the part of
+	// the prompt read from the prompt cache.
 	TokensUsed(sessionID, agentName string, totalTokens, cacheReadTokens int)
 }
 
-// NopFeedback is a [Feedback] that ignores every event. [NewManager] installs
-// it. Embed it in your own type to handle only the events you care about:
+// NopFeedback is a [Feedback] that ignores every event. It is the default.
+// Embed it in your own type to handle only some events:
 //
 //	type runLogger struct{ subagent.NopFeedback }
 //

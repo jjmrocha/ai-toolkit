@@ -12,9 +12,8 @@ import (
 
 const drainTimeout = time.Second
 
-// RunConfig describes the command [Run] launches. Path and Args run through
-// os/exec with no shell, so they are trusted input: take them from operator
-// configuration, never from an untrusted source.
+// RunConfig describes the command [Run] starts. Path and Args run a program
+// directly, with no shell. Take them only from trusted configuration.
 type RunConfig struct {
 	// Path is the executable to launch.
 	Path string
@@ -22,34 +21,33 @@ type RunConfig struct {
 	Args []string
 	// Dir is the working directory. Empty means the caller's.
 	Dir string
-	// Env is the environment, as KEY=VALUE entries. Nil passes the caller's whole
-	// environment, credentials included; [InheritedEnv] builds a filtered one.
-	// Empty but not nil means no environment at all.
+	// Env is the environment, as KEY=VALUE entries. Nil passes the caller's
+	// whole environment, credentials included. [InheritedEnv] builds a filtered
+	// one.
 	Env []string
-	// MaxOutputBytes is how much output [Run] collects, counting each line and its
-	// newline, before it stops the command and marks the [RunResult] truncated. A
-	// longer line is split into pieces of this size. The piece that crosses the limit
-	// is kept, so the output can reach twice the limit. Zero collects everything.
+	// MaxOutputBytes is how much output [Run] collects before it stops the
+	// command and marks the [RunResult] truncated. The last line is kept whole,
+	// up to this size, so the output can reach twice the limit. Zero means no
+	// limit.
 	MaxOutputBytes int
 }
 
-// RunResult is what [Run] collected from a command.
+// RunResult is the result of [Run].
 type RunResult struct {
-	// ExitCode is the status the command exited with, or -1 when ctx ended first.
+	// ExitCode is the exit status of the command, or -1 when a signal or the
+	// end of ctx stopped it.
 	ExitCode int
-	// Output is the command's output, one line per element, without newlines. A line
-	// longer than [RunConfig.MaxOutputBytes] takes several elements.
+	// Output is the output of the command, one line per element, without
+	// newlines. A line longer than [RunConfig.MaxOutputBytes] takes several
+	// elements.
 	Output []string
-	// Truncated reports whether the command was stopped for exceeding
-	// [RunConfig.MaxOutputBytes]. Output then holds only the start. ExitCode is -1
-	// when the stop ended the command, or the command's own status when it exited
-	// by itself.
+	// Truncated reports whether [Run] stopped the command because its output
+	// passed [RunConfig.MaxOutputBytes]. Output then holds only the start.
 	Truncated bool
 }
 
-// String renders the result as the text a tool returns to a model: the exit
-// status, then the output inside <output> tags, marked truncated="true" when
-// [RunConfig.MaxOutputBytes] cut it.
+// String returns the result as text for a model: the exit status, then the
+// output inside <output> tags, marked truncated="true" when it was cut.
 func (r *RunResult) String() string {
 	open := "<output>"
 	if r.Truncated {
@@ -66,16 +64,13 @@ func (r *RunResult) String() string {
 	return strings.Join(lines, "\n")
 }
 
-// Run launches the command, collects its output until it ends, and waits for
-// it to exit. Stderr is always merged into the output, in the order it was
-// written; use [NewProcess] to read stdout alone. When a background process
-// keeps the output open after the command exits, Run stops collecting one second
-// later.
+// Run runs the command and returns its output, stderr included, and its exit
+// status. When a background process keeps the output open after the command
+// exits, Run stops collecting one second later.
 //
-// A non-zero exit status goes in the [RunResult], not the error. Run returns an
-// error when the command cannot start, when ctx ends first, or when waiting on
-// it fails for another reason. When ctx ends first, Run also returns the output
-// collected so far. With any other error, the result is nil.
+// A non-zero exit status is not an error. Run returns an error when the command
+// cannot start or when ctx ends first. When ctx ends first, it also returns the
+// output so far. With any other error, the result is nil.
 func Run(ctx context.Context, cfg RunConfig) (*RunResult, error) {
 	exited := make(chan error, 1)
 

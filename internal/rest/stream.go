@@ -10,14 +10,12 @@ import (
 	"time"
 )
 
-// IdleTimeout is how long a streamed body may go without data before
-// [WithIdleTimeout] gives up.
+// IdleTimeout is how long the API clients let a streamed body send no data.
 const IdleTimeout = 5 * time.Minute
 
 // WithIdleTimeout wraps body so that a read that waits longer than timeout
-// closes body and fails with [ErrIdleTimeout]. Each read that returns restarts
-// the timer, so a body that keeps sending is never cut off. Closing the
-// returned reader closes body.
+// closes body and fails with [ErrIdleTimeout]. Closing the returned reader
+// closes body.
 func WithIdleTimeout(body io.ReadCloser, timeout time.Duration) io.ReadCloser {
 	r := &idleReader{body: body, timeout: timeout}
 
@@ -54,11 +52,9 @@ func (r *idleReader) Close() error {
 	return r.body.Close()
 }
 
-// Events reads body as server-sent events and yields each event's data in
-// order, joining a multi-line event's lines with newlines. Comments,
-// keep-alives and fields other than data are skipped. Iteration ends with the
-// body. A read error is yielded once, after the events before it, and ends
-// iteration.
+// Events reads body as server-sent events and yields the data of each event.
+// The lines of a multi-line event are joined with newlines. Everything except
+// data is skipped. A read error is yielded last.
 func Events(body io.Reader) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
 		scanner := bufio.NewScanner(body)

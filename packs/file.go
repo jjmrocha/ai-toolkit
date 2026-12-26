@@ -57,17 +57,16 @@ const fileWriteInstruction = `%s changes one chosen place: include enough
 of the surroundings to make the target text unambiguous. Never delete work you
 did not make, and never discard a whole folder's content behind a single call.`
 
-// FileConfig holds the choices [FileTools] opens its folder with.
+// FileConfig configures [FileTools].
 type FileConfig struct {
-	// Path is the folder the tools work in. A relative path is resolved against
-	// the current working directory, and empty means that directory itself.
+	// Path is the folder the tools work in. A relative path starts from the
+	// current working directory. Empty means the current working directory.
 	Path string
-	// ReadOnly registers only "file_read", "file_list", "file_search" and
-	// "file_workdir". With [FileConfig.ToolPrefix] set, the names follow it.
+	// ReadOnly registers only the tools that do not change files: "file_read",
+	// "file_list", "file_search" and "file_workdir".
 	ReadOnly bool
-	// ToolPrefix is the part before the underscore in every tool name: "kb"
-	// registers "kb_read", "kb_write" and so on. Empty means "file".
-	// [ToolPack.Instructions] uses the same names and is labeled with the prefix.
+	// ToolPrefix replaces "file" in every tool name. For example, "kb"
+	// registers "kb_read" and "kb_write". Empty means "file".
 	ToolPrefix string
 }
 
@@ -98,45 +97,32 @@ func (p *filePack) Close() error {
 	return p.root.Close()
 }
 
-// FileTools registers seven tools in m that work on the files under
-// [FileConfig.Path] and nowhere else:
+// FileTools registers seven tools in m that work on the files in
+// [FileConfig.Path]:
 //
-//   - "file_read" reads a text file one page of lines at a time
+//   - "file_read" reads a text file, one page of lines at a time
 //   - "file_write" writes a whole file
-//   - "file_edit" replaces one piece of text in a file
+//   - "file_edit" replaces a piece of text that appears exactly once in a file
 //   - "file_list" lists one folder
 //   - "file_search" finds the lines that match a regular expression
 //   - "file_delete" removes a file or an empty folder
-//   - "file_workdir" returns the folder's absolute path, for naming a file to a
-//     tool outside the pack
+//   - "file_workdir" returns the absolute path of the folder
 //
-// [FileConfig.ToolPrefix] replaces "file" in these names.
+// The tools refuse any path that leaves the folder, also through a symbolic
+// link. The model can see the absolute path of the folder, so use one that is
+// safe to disclose.
 //
-// With [FileConfig.ReadOnly], only "file_read", "file_list", "file_search" and
-// "file_workdir" are registered, and [ToolPack.Instructions] leaves out editing
-// and deleting.
+// "file_search" skips binary files and returns at most 100 matches, unless the
+// call sets another limit. The result tells when matches were left out, and how
+// many files it could not read, such as one with a line over 1 MiB.
 //
-// [ToolPack.Close] removes the tools and closes the folder. FileTools returns an
-// error, and registers nothing, if the folder cannot be opened, and
-// [tools.ErrToolNameTaken] if one of the tool names is already in m.
+// The tools can run at the same time. Edits of one file are all kept, and no
+// tool reads a half-written file. This does not cover changes made outside the
+// pack, or by another pack on the same folder.
 //
-// The confinement is [os.Root]: a path that climbs out, is absolute, or leaves
-// through a symbolic link is refused. That is what separates this pack from
-// [CodingTools] and [ShellTools]. Inside the folder, the tools have the
-// program's authority. The folder's absolute path is not a secret:
-// "file_workdir", "file_write", "file_list" and error messages all show it, so
-// use a folder whose path is safe to disclose.
-//
-// "file_edit" writes nothing unless the text appears exactly once. "file_delete"
-// refuses a folder that is not empty, so no single call deletes recursively.
-// "file_search" returns paths relative to the folder, ready for "file_read",
-// skips binary files, and returns at most 100 matches unless the call asks for
-// more, marking a result it cut short. It also reports how many files it could not
-// read, such as one with a line over 1 MiB.
-//
-// The tools can run at the same time. Edits of one file are all kept, and
-// "file_read" and "file_search" never see a half-written file. This does not
-// cover changes made outside the pack, or by another pack on the same folder.
+// FileTools returns an error when it cannot open the folder, and
+// [tools.ErrToolNameTaken] when one of the names is already in m. In both cases
+// it registers nothing.
 func FileTools(m *tools.ToolBox, cfg FileConfig) (ToolPack, error) {
 	absPath, err := filepath.Abs(cfg.Path)
 	if err != nil {

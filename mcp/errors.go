@@ -12,11 +12,11 @@ var (
 	// ErrCommandRequired is returned by [NewClient] and [Manager.Register] when
 	// ClientConfig.Command is empty.
 	ErrCommandRequired = errors.New("MCP command is required")
-	// ErrMCPNotRegistered is returned by [Manager.Start] and [Manager.Stop] when no
-	// MCP is registered under the name.
+	// ErrMCPNotRegistered is returned by [Manager.Start] and [Manager.Stop]
+	// when no server is registered under the name.
 	ErrMCPNotRegistered = errors.New("MCP not registered")
-	// ErrRequestTimeout is returned by [Client.CallTool] and by the tools
-	// [NewClient] registers when the server sends no progress for longer than
+	// ErrRequestTimeout is returned by [Client.CallTool], and by the tools
+	// [NewClient] registers, when the server sends no progress for longer than
 	// [ClientConfig.ToolCallTimeout]. The error also matches context.Canceled.
 	ErrRequestTimeout = errors.New("request timeout")
 )

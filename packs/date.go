@@ -35,18 +35,17 @@ func (p *datePack) Instructions() *mcp.Instruction {
 	}
 }
 
-// DateTools registers three tools in m that tell the model when it is:
-// "current_date" returns the date as "2006-01-02", "current_time" the time of
-// day as "15:04:05.000" on a 24-hour clock, and "time_zone" the host's zone and
-// its offset from UTC. None takes an argument, and all read [time.Now] in the
-// host's zone.
+// DateTools registers three tools in m that tell the model the current date and
+// time, in the time zone of the host:
 //
-// A model has no clock; a date it writes without these tools comes from its
-// training data. Register the pack wherever a date reaches the answer.
+//   - "current_date" returns the date, as "2006-01-02"
+//   - "current_time" returns the time of day, as "15:04:05.000"
+//   - "time_zone" returns the time zone and its offset from UTC
 //
-// No server is started, so [ToolPack.Close] only unregisters. If one of the tool
-// names is already in m, DateTools returns [tools.ErrToolNameTaken] and
-// registers nothing.
+// Without them, a model takes dates from its training data.
+//
+// If one of the names is already in m, DateTools returns
+// [tools.ErrToolNameTaken] and registers nothing.
 func DateTools(m *tools.ToolBox) (ToolPack, error) {
 	return dateTools(m, time.Now)
 }

@@ -18,12 +18,13 @@ type field struct {
 	required bool
 }
 
-// ObjectBuilder builds the JSON Schema of a tool's parameters. Each field method
-// returns the builder for chaining, and [ObjectBuilder.Build] returns the map
-// for llm.Tool.Schema. Nested objects and arrays of objects take their own
-// ObjectBuilder, so schemas nest to any depth.
+// ObjectBuilder builds the JSON Schema of a tool's parameters. Each method adds
+// a field and returns the builder, so calls can be chained. Then
+// [ObjectBuilder.Build] returns the schema. Objects can be nested to any depth.
+// The zero value is an empty builder, ready to use.
 //
-// The zero value is an empty builder, the same as [NewObjectBuilder] returns.
+// In every method, desc describes the field to the model, and required marks it
+// as required.
 type ObjectBuilder struct {
 	fields []field
 }
@@ -33,29 +34,27 @@ func NewObjectBuilder() *ObjectBuilder {
 	return &ObjectBuilder{}
 }
 
-// String adds a string field named name. desc documents the field for the
-// model; required marks it as a required property.
+// String adds a string field.
 func (b *ObjectBuilder) String(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, scalar(typeString, desc))
 }
 
-// Integer adds an integer field named name (JSON Schema type "integer").
+// Integer adds an integer field.
 func (b *ObjectBuilder) Integer(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, scalar(typeInteger, desc))
 }
 
-// Number adds a floating-point field named name (JSON Schema type "number").
+// Number adds a number field, which accepts decimals.
 func (b *ObjectBuilder) Number(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, scalar(typeNumber, desc))
 }
 
-// Boolean adds a boolean field named name.
+// Boolean adds a boolean field.
 func (b *ObjectBuilder) Boolean(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, scalar(typeBoolean, desc))
 }
 
-// Object adds an object field named name whose properties, required ones
-// included, come from spec.
+// Object adds an object field with the fields in spec.
 func (b *ObjectBuilder) Object(name string, desc string, required bool, spec *ObjectBuilder) *ObjectBuilder {
 	s := spec.Build()
 	s[keyDescription] = desc
@@ -63,35 +62,33 @@ func (b *ObjectBuilder) Object(name string, desc string, required bool, spec *Ob
 	return b.add(name, required, s)
 }
 
-// ArrayOfStrings adds a field named name that is an array of strings.
+// ArrayOfStrings adds a field that is an array of strings.
 func (b *ObjectBuilder) ArrayOfStrings(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeString}))
 }
 
-// ArrayOfIntegers adds a field named name that is an array of integers.
+// ArrayOfIntegers adds a field that is an array of integers.
 func (b *ObjectBuilder) ArrayOfIntegers(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeInteger}))
 }
 
-// ArrayOfNumbers adds a field named name that is an array of numbers.
+// ArrayOfNumbers adds a field that is an array of numbers.
 func (b *ObjectBuilder) ArrayOfNumbers(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeNumber}))
 }
 
-// ArrayOfBooleans adds a field named name that is an array of booleans.
+// ArrayOfBooleans adds a field that is an array of booleans.
 func (b *ObjectBuilder) ArrayOfBooleans(name string, desc string, required bool) *ObjectBuilder {
 	return b.add(name, required, arrayOf(desc, map[string]any{keyType: typeBoolean}))
 }
 
-// ArrayOfObjects adds a field named name that is an array of objects described
-// by spec.
+// ArrayOfObjects adds a field that is an array of objects with the fields in
+// spec.
 func (b *ObjectBuilder) ArrayOfObjects(name string, desc string, required bool, spec *ObjectBuilder) *ObjectBuilder {
 	return b.add(name, required, arrayOf(desc, spec.Build()))
 }
 
-// Build returns the schema as {"type":"object","properties":{...},
-// "required":[...]}, for llm.Tool.Schema. "required" is left out when no field
-// is required. Each call returns a new map.
+// Build returns the schema, for llm.Tool.Schema. Each call returns a new map.
 func (b *ObjectBuilder) Build() map[string]any {
 	fields := make(map[string]any)
 

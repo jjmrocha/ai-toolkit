@@ -10,9 +10,10 @@ const (
 	ProviderOpenRouter Provider = "openrouter"
 	// ProviderOllama selects an Ollama server, local or remote (https://ollama.com).
 	ProviderOllama Provider = "ollama"
-	// ProviderAnthropic selects the Anthropic backend (https://www.anthropic.com).
-	// It needs a model that supports adaptive thinking, so [LLM.Chat] fails with
-	// Claude Haiku 4.5 and Claude Opus 4.5.
+	// ProviderAnthropic selects the Anthropic backend
+	// (https://www.anthropic.com). It works only with models that support
+	// adaptive thinking. [LLM.Chat] fails with older ones, such as Claude Haiku
+	// 4.5 and Claude Opus 4.5.
 	ProviderAnthropic Provider = "anthropic"
 	// ProviderLlamaCpp selects a running llama.cpp server
 	// (https://github.com/ggml-org/llama.cpp).

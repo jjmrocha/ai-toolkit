@@ -2,16 +2,15 @@ package tools
 
 import "fmt"
 
-// Arguments wraps the decoded arguments of a tool call (the map[string]any a
-// [Handler] receives) with typed accessors. Each accessor returns
-// [ErrFieldNotFound] or [ErrInvalidFieldType] instead of panicking. JSON
-// numbers arrive as float64; the numeric accessors also accept int, so maps
-// built in code work too.
+// Arguments reads the arguments a [Handler] receives, with a method for each
+// type. The methods return [ErrFieldNotFound] or [ErrInvalidFieldType] and
+// never panic. JSON numbers are float64, and the methods for numbers also
+// accept int.
 type Arguments struct {
 	data map[string]any
 }
 
-// NewArguments wraps data in an [Arguments] for typed field access.
+// NewArguments returns an [Arguments] that reads data.
 func NewArguments(data map[string]any) *Arguments {
 	return &Arguments{data: data}
 }
@@ -29,9 +28,8 @@ func (a *Arguments) GetString(key string) (string, error) {
 	return value(a, key, as[string], typeString)
 }
 
-// GetOptionalString returns the field named key as [Arguments.GetString] does,
-// or fallback when the field is missing or null. It returns
-// [ErrInvalidFieldType] if the field has another value that is not a string.
+// GetOptionalString is [Arguments.GetString] for an optional field: it returns
+// fallback when the field is missing or null.
 func (a *Arguments) GetOptionalString(key string, fallback string) (string, error) {
 	return optional(a, key, fallback, a.GetString)
 }
@@ -43,9 +41,8 @@ func (a *Arguments) GetInt(key string) (int, error) {
 	return value(a, key, asInt, typeInteger)
 }
 
-// GetOptionalInt returns the field named key as [Arguments.GetInt] does, or
-// fallback when the field is missing or null. It returns [ErrInvalidFieldType]
-// if the field has another value that is neither an int nor a float64.
+// GetOptionalInt is [Arguments.GetInt] for an optional field: it returns
+// fallback when the field is missing or null.
 func (a *Arguments) GetOptionalInt(key string, fallback int) (int, error) {
 	return optional(a, key, fallback, a.GetInt)
 }
@@ -57,10 +54,8 @@ func (a *Arguments) GetFloat64(key string) (float64, error) {
 	return value(a, key, asFloat64, typeNumber)
 }
 
-// GetOptionalFloat64 returns the field named key as [Arguments.GetFloat64]
-// does, or fallback when the field is missing or null. It returns
-// [ErrInvalidFieldType] if the field has another value that is neither a float64
-// nor an int.
+// GetOptionalFloat64 is [Arguments.GetFloat64] for an optional field: it
+// returns fallback when the field is missing or null.
 func (a *Arguments) GetOptionalFloat64(key string, fallback float64) (float64, error) {
 	return optional(a, key, fallback, a.GetFloat64)
 }
@@ -71,9 +66,8 @@ func (a *Arguments) GetBool(key string) (bool, error) {
 	return value(a, key, as[bool], typeBoolean)
 }
 
-// GetOptionalBool returns the field named key as [Arguments.GetBool] does, or
-// fallback when the field is missing or null. It returns [ErrInvalidFieldType]
-// if the field has another value that is not a bool.
+// GetOptionalBool is [Arguments.GetBool] for an optional field: it returns
+// fallback when the field is missing or null.
 func (a *Arguments) GetOptionalBool(key string, fallback bool) (bool, error) {
 	return optional(a, key, fallback, a.GetBool)
 }
@@ -92,10 +86,8 @@ func (a *Arguments) GetArrayOfStrings(key string) ([]string, error) {
 	return array(a, key, as[string], typeString)
 }
 
-// GetOptionalArrayOfStrings returns the field named key as
-// [Arguments.GetArrayOfStrings] does, or fallback when the field is missing or
-// null. It returns [ErrInvalidFieldType] if the field has another value that is
-// not an array or contains a non-string element.
+// GetOptionalArrayOfStrings is [Arguments.GetArrayOfStrings] for an optional
+// field: it returns fallback when the field is missing or null.
 func (a *Arguments) GetOptionalArrayOfStrings(key string, fallback []string) ([]string, error) {
 	return optional(a, key, fallback, a.GetArrayOfStrings)
 }

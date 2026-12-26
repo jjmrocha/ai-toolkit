@@ -17,12 +17,12 @@ const (
 	retryMaxWaitTime = 30 * time.Second
 )
 
-// NewClient returns a client for baseURL that retries 429 and 5xx responses up
-// to 5 times with backoff. It honors a Retry-After in seconds, up to 30 seconds.
+// NewClient returns a client for baseURL. It retries 429 and 5xx responses up
+// to 5 times, and waits as long as the Retry-After header asks, up to 30
+// seconds.
 //
-// A request fails if its response headers take more than 5 minutes. Reading the
-// body has no deadline: bound a streamed body with [WithIdleTimeout], or the
-// whole request with its context.
+// A request fails when the response headers take more than 5 minutes. Reading
+// the body has no time limit, so wrap a streamed body with [WithIdleTimeout].
 func NewClient(baseURL string) *resty.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = headerTimeout

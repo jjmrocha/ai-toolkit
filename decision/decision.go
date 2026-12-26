@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Decision is a client for one decision model on one provider. Create
-// one with [New]. It is safe for concurrent use.
+// Decision is a client for one decision model of one provider. Create one with
+// [New]. It is safe for concurrent use.
 type Decision struct {
 	provider decisionProvider
 	model    string
@@ -43,11 +43,11 @@ func New(cfg Config) (*Decision, error) {
 	}
 }
 
-// Ask sends req.Questions about req.State to the model and returns one answer
-// per question, keyed by the request's identifiers, with the call's usage in
-// [Stats]. It returns [ErrNoQuestions] when there are no questions,
-// [ErrInvalidQuestion] when one is malformed, [ErrMissingAnswer] when the
-// provider leaves one unanswered, or the provider's error.
+// Ask sends the questions in req to the model and returns one answer per
+// question, under the same identifiers. It returns [ErrNoQuestions] when there
+// are no questions, [ErrInvalidQuestion] when a question is not valid,
+// [ErrMissingAnswer] when the provider does not answer a question, or the
+// provider's error.
 func (d *Decision) Ask(ctx context.Context, req Request) (*Response, error) {
 	if len(req.Questions) == 0 {
 		return nil, ErrNoQuestions

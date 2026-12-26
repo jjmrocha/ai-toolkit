@@ -22,10 +22,10 @@ const (
 	toolNameHashLength     = 6
 )
 
-// Client registers one MCP server's tools in a [tools.ToolBox] and owns the
-// server's process. Create one with [NewClient] and always defer
-// [Client.Close]. A server that changes its tool list gets its tools registered
-// again automatically. It is safe for concurrent use.
+// Client runs one MCP server and keeps its tools registered in a
+// [tools.ToolBox]. When the server changes its tool list, the Client updates
+// the ToolBox. Create one with [NewClient] and always call [Client.Close]. It
+// is safe for concurrent use.
 type Client struct {
 	config ClientConfig
 
@@ -40,25 +40,23 @@ type Client struct {
 	tools     []string
 }
 
-// NewClient launches the MCP server described by cfg, completes the handshake
-// and registers the server's tools in tb, all bounded by ctx. Each tool is
-// registered as "<ClientConfig.Name>__<tool>", or under its own name when
-// [ClientConfig.NoToolPrefix] is set, with a handler that forwards the call to
-// the server. A name the providers would reject is rewritten, not dropped; the
-// server is still called by its own name. Tools in
-// [ClientConfig.ExcludedTools] are skipped, and so are tools missing from a
-// non-empty [ClientConfig.IncludedTools]. A server whose handshake declared
-// no tools capability is not asked for a list: nothing is registered and the
-// server keeps running for whatever else it offers. A server that declared no
-// capabilities at all is asked anyway. A nil tb registers nothing, for a
-// client used only through [Client.CallTool].
+// NewClient starts the MCP server described by cfg and registers its tools in
+// tb. The server runs until [Client.Close]. ctx limits the startup, not the
+// life of the server.
 //
-// The server runs until [Client.Close], which removes its tools from tb again.
-// It returns [ErrNameRequired] or [ErrCommandRequired] if cfg is incomplete,
-// [tools.ErrToolNameTaken] if [ClientConfig.NoToolPrefix] is set and a tool name
-// is already in tb, or an error if the server fails to start, the handshake
-// fails or its tools cannot be registered. On a registration error the server is
-// stopped before NewClient returns.
+// Each tool is registered as "<Name>__<tool>", or under its own name when
+// [ClientConfig.NoToolPrefix] is set. A name the providers would reject is
+// changed to a valid one. [ClientConfig.IncludedTools] and
+// [ClientConfig.ExcludedTools] choose which tools to register. A server that
+// does not support tools runs without any.
+//
+// A nil tb registers nothing. Use it for a client you call only through
+// [Client.CallTool].
+//
+// NewClient returns [ErrNameRequired] or [ErrCommandRequired] when cfg is
+// incomplete, [tools.ErrToolNameTaken] when [ClientConfig.NoToolPrefix] is set
+// and a name is already in tb, or an error when the server does not start or
+// its tools cannot be registered. On an error, no server is left running.
 func NewClient(ctx context.Context, cfg ClientConfig, tb *tools.ToolBox) (*Client, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -90,8 +88,7 @@ func NewClient(ctx context.Context, cfg ClientConfig, tb *tools.ToolBox) (*Clien
 	return c, nil
 }
 
-// Name returns the client's name, which prefixes the tools it registers unless
-// [ClientConfig.NoToolPrefix] is set.
+// Name returns [ClientConfig.Name].
 func (c *Client) Name() string {
 	return c.config.Name
 }
@@ -119,9 +116,8 @@ func (c *Client) refreshTools(parent context.Context) {
 	_ = c.registerTools(ctx)
 }
 
-// Connected reports whether the server process is still running. It is false
-// once the process has exited, whether it was closed, died, or was stopped
-// because its output could not be read.
+// Connected reports whether the client is still connected to the server. It is
+// false after [Client.Close], and after the server exits.
 func (c *Client) Connected() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -129,9 +125,9 @@ func (c *Client) Connected() bool {
 	return c.connected
 }
 
-// Instructions returns the instructions the server sent in its handshake,
-// labeled with the client's name, or nil if it sent none. They are captured at
-// startup and do not change.
+// Instructions returns the instructions for the model that the server sent when
+// it started, labeled with the client's name. It returns nil when the server
+// sent none.
 func (c *Client) Instructions() *Instruction {
 	instructions := c.instructions()
 	if instructions == "" {
@@ -144,10 +140,9 @@ func (c *Client) Instructions() *Instruction {
 	}
 }
 
-// Close stops the server process and removes the client's tools from the
-// [tools.ToolBox]. It removes them by name, so it also removes a tool that
-// replaced one of them. Calls still waiting on the server are aborted. It is safe
-// to call more than once.
+// Close stops the server and removes its tools from the [tools.ToolBox]. Calls
+// in progress fail. It removes tools by name, so it also removes a tool that
+// replaced one of them. It is safe to call more than once.
 func (c *Client) Close() {
 	_ = c.session.Close()
 
@@ -208,14 +203,11 @@ func (c *Client) addTool(tool llm.Tool, handler tools.Handler) error {
 	return c.toolBox.Add(tool, handler)
 }
 
-// CallTool calls the server's tool named tool with args and returns its text
-// result, as a tool registered by [NewClient] would: under
-// [ClientConfig.ToolCallTimeout], with nil args sent as an empty object. tool
-// is the server's own name for it, not the namespaced one, and it is called
-// even if [ClientConfig.ExcludedTools] lists it or [ClientConfig.IncludedTools]
-// leaves it out. It returns an error when the call fails or the server reports
-// one, and an error matching [ErrRequestTimeout] when the server goes quiet for
-// longer than the timeout.
+// CallTool calls a tool of the server and returns its result as text. tool is
+// the server's own name for it, without the prefix. The filters in
+// [ClientConfig] do not apply, so it can call a tool that is not registered. It
+// returns [ErrRequestTimeout] when the call exceeds
+// [ClientConfig.ToolCallTimeout], or an error when the call or the tool fails.
 func (c *Client) CallTool(ctx context.Context, tool string, args map[string]any) (string, error) {
 	return c.makeHandler(tool)(ctx, args)
 }

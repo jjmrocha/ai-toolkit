@@ -7,51 +7,50 @@ import (
 )
 
 // ClientConfig describes the MCP server a [Client] launches. Command and Args
-// run through os/exec with no shell, so they are trusted input: take them from
-// operator configuration, never from an untrusted source.
+// run a program directly, with no shell. Take them only from trusted
+// configuration.
 type ClientConfig struct {
-	// Name namespaces this server's tools in the ToolBox as "<Name>__<tool>",
-	// unless NoToolPrefix is set.
+	// Name identifies the server. Its tools are registered as "<Name>__<tool>",
+	// unless NoToolPrefix is set. Required.
 	Name string
-	// NoToolPrefix registers this server's tools under the names the server
-	// publishes, without the "<Name>__" prefix. The names are still sanitized and
-	// shortened to fit [tools.MaxToolNameLength]. A name already in the ToolBox
-	// makes [NewClient] fail with [tools.ErrToolNameTaken], so the server never
-	// replaces another tool. When the server changes its tool list later, a tool
-	// whose name is taken is left out and the rest are registered. Do not replace
-	// one of the server's tools with [tools.ToolBox.Add]: the next change of the
-	// server's tool list, or [Client.Close], removes the replacement.
+	// NoToolPrefix registers the tools under the server's own names, without
+	// the "<Name>__" prefix. Names are still changed when the providers would
+	// reject them.
+	//
+	// [NewClient] fails with [tools.ErrToolNameTaken] when a name is already in
+	// the ToolBox. When the server changes its tool list later, a tool whose
+	// name is taken is left out.
+	//
+	// Do not use [tools.ToolBox.Add] to replace one of the server's tools. The
+	// replacement is removed when the server changes its tool list, or on
+	// [Client.Close].
 	NoToolPrefix bool
-	// Command is the server executable to launch. [Client.Close] signals only this
-	// process, so a wrapper, such as a shell script, must pass SIGTERM on to the
-	// server or replace itself with it, as the shell's exec does.
+	// Command is the program that runs the server. Required. [Client.Close]
+	// signals only this process. A wrapper, such as a shell script, must pass
+	// SIGTERM on to the server, or start the server with exec.
 	Command string
 	// Args are the arguments passed to Command.
 	Args []string
-	// ExcludedTools names server tools to leave unregistered, by the name the
-	// server publishes, not the namespaced one. The filter applies every time the
-	// tool list is read, so an excluded tool stays out when the server changes its
-	// list. Names the server never publishes are ignored.
+	// ExcludedTools names the tools not to register. Use the server's own
+	// names, without the prefix. The filter also applies when the server
+	// changes its tool list. Unknown names are ignored.
 	ExcludedTools []string
-	// IncludedTools, when not empty, names the only server tools to register, by
-	// the name the server publishes, not the namespaced one. Empty registers every
-	// tool. A tool named here and in ExcludedTools stays out. Like ExcludedTools,
-	// the filter applies every time the tool list is read, so a tool the server
-	// adds later stays out unless it is named here.
+	// IncludedTools names the only tools to register. Empty registers every
+	// tool. Use the server's own names, without the prefix. The filter also
+	// applies when the server changes its tool list. A tool that is also in
+	// ExcludedTools is not registered.
 	IncludedTools []string
-	// InheritEnv names environment variables to copy from the calling process to
-	// the server. Every server already gets HOME, LOGNAME, PATH, SHELL, TERM, USER,
-	// TMPDIR, LANG, TZ, SSL_CERT_DIR, SSL_CERT_FILE, the proxy variables in either
-	// case, and every LC_ variable. Nothing else is passed, so the server does not
-	// see credentials in the caller's environment unless they are named here. A
-	// name the caller does not set is skipped, not passed empty.
+	// InheritEnv names environment variables to pass to the server, in addition
+	// to the basic ones: HOME, LOGNAME, PATH, SHELL, TERM, USER, TMPDIR, LANG,
+	// TZ, SSL_CERT_DIR, SSL_CERT_FILE, the proxy variables in upper and lower
+	// case, and every LC_ variable. The server gets no other variable, so it
+	// does not see your credentials unless you name them here. A variable that
+	// is not set is skipped.
 	InheritEnv []string
-	// ToolCallTimeout limits one call to one of the server's tools. It is an idle
-	// timeout: each progress notification from the server restarts it, so a tool
-	// that keeps reporting progress keeps running, and one that goes quiet fails
-	// that call. It runs inside the caller's context and leaves the caller's
-	// deadline alone. A call that times out fails with an error matching
-	// [ErrRequestTimeout]. Zero or less means sixty seconds.
+	// ToolCallTimeout is how long a tool call may run without a progress
+	// notification from the server. Each notification restarts the timer. The
+	// deadline of the caller's context still applies. A call that times out
+	// fails with [ErrRequestTimeout]. Zero or less means sixty seconds.
 	ToolCallTimeout time.Duration
 
 	transport func() sdk.Transport

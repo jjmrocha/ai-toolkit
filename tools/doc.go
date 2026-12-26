@@ -1,5 +1,5 @@
-// Package tools connects model tool calls to Go code. A [ToolBox] pairs each
-// [llm.Tool] definition with the [Handler] that runs it. An [ObjectBuilder]
-// builds the JSON Schema for a tool's parameters, and [Arguments] reads a
-// call's decoded arguments with typed accessors.
+// Package tools connects the tool calls of a model to Go code. A [ToolBox]
+// holds each [llm.Tool] definition with the [Handler] that runs it.
+// [ObjectBuilder] builds the JSON Schema of a tool's parameters, and
+// [Arguments] reads the arguments of a call.
 package tools

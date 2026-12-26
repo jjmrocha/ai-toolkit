@@ -18,29 +18,30 @@ func context7MCPConfig() mcp.ClientConfig {
 	}
 }
 
-// LibraryConfig holds the choices [LibraryTools] starts context7 with.
+// LibraryConfig configures [LibraryTools].
 type LibraryConfig struct {
 	// NoToolPrefix registers the tools under their own names, such as
-	// "query-docs", instead of "context7__query-docs". It sets
+	// "query-docs" instead of "context7__query-docs". See
 	// [mcp.ClientConfig.NoToolPrefix].
 	NoToolPrefix bool
 }
 
-// LibraryTools registers the tools of context7 (https://github.com/upstash/context7)
-// in m: current documentation and code examples for libraries and frameworks.
-// It needs the npx executable on PATH and Node.js 20.18.1 or newer. npx runs a
-// fixed release of the package, not the latest. An API key is optional: the
-// server gets CONTEXT7_API_KEY when the calling process sets it, and runs
-// without a key, at lower rate limits, when it does not. The tools are
-// "context7__resolve-library-id", which finds a library's context7 id, and
-// "context7__query-docs", which answers a question from that library's
-// documentation. When [LibraryConfig.NoToolPrefix] is set, they are
-// "resolve-library-id" and "query-docs".
+// LibraryTools registers the tools of context7
+// (https://github.com/upstash/context7) in m. They give the model current
+// documentation and code examples for libraries and frameworks:
 //
-// If registration fails, the server is stopped before LibraryTools returns.
-// With [LibraryConfig.NoToolPrefix], that includes [tools.ErrToolNameTaken] when
-// one of the tool names is already in m. If the server dies later, its tools are
-// removed from m.
+//   - "context7__resolve-library-id" finds the context7 id of a library
+//   - "context7__query-docs" answers a question from the library's
+//     documentation
+//
+// It needs the npx executable on PATH and Node.js 20.18.1 or newer. npx runs a
+// fixed release of context7, not the latest. An API key is optional: set the
+// CONTEXT7_API_KEY environment variable to get higher rate limits.
+//
+// LibraryTools returns [tools.ErrToolNameTaken] when
+// [LibraryConfig.NoToolPrefix] is set and a name is already in m. On an error,
+// no server is left running. If the server stops later, its tools are removed
+// from m.
 func LibraryTools(ctx context.Context, m *tools.ToolBox, cfg LibraryConfig) (ToolPack, error) {
 	mcpConfig := context7MCPConfig()
 	mcpConfig.NoToolPrefix = cfg.NoToolPrefix

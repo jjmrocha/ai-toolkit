@@ -21,25 +21,20 @@ const (
 
 // Config describes a search [Files] runs.
 type Config struct {
-	// Root is the folder to search. Files walks it from inside, in lexical order,
-	// so a symbolic link that leaves it is refused and the same search returns the
-	// same matches. Files does not close it.
+	// Root is the folder to search. Files does not close it.
 	Root *os.Root
-	// Pattern is matched against every line. The caller compiles it, so a bad
-	// pattern is refused before anything is read.
+	// Pattern is matched against each line.
 	Pattern *regexp.Regexp
-	// Glob is matched against a file's name, not its path, so "*.md" finds such a
-	// file at any depth. Empty searches every file.
+	// Glob is matched against the name of a file, not its path, so "*.md"
+	// matches at any depth. Empty matches every file.
 	Glob string
-	// Recursive reports whether folders under [Config.Root] are searched too. When
-	// false, only the files directly in it are.
+	// Recursive also searches the folders below [Config.Root].
 	Recursive bool
-	// MaxMatches is how many matches Files collects before it stops walking, which
-	// bounds the cost of a broad pattern. Zero collects everything.
+	// MaxMatches is how many matches Files returns before it stops. Zero means
+	// no limit.
 	MaxMatches int
-	// MaxTextBytes caps the bytes of a line kept in [Match.Text]. A longer line is
-	// cut at the last whole character that fits, and [Match.Truncated] is set.
-	// Zero keeps whole lines.
+	// MaxTextBytes limits the length of [Match.Text]. A longer line is cut
+	// without splitting a character. Zero means no limit.
 	MaxTextBytes int
 }
 
@@ -49,39 +44,34 @@ type Match struct {
 	Path string
 	// Line is the line's number in that file, counting from 1.
 	Line int
-	// Text is the line without its newline, cut to [Config.MaxTextBytes] if
-	// longer.
+	// Text is the line, without its newline, cut to [Config.MaxTextBytes].
 	Text string
-	// Truncated reports whether Text was cut to [Config.MaxTextBytes].
+	// Truncated reports whether Text was cut.
 	Truncated bool
 }
 
-// Result is what [Files] collected before it stopped.
+// Result is the result of [Files].
 type Result struct {
-	// Matches are the matching lines in the order found: grouped by file, and by
-	// line number within a file.
+	// Matches are the matching lines, in order of file and line number.
 	Matches []Match
-	// Truncated reports whether the walk stopped at [Config.MaxMatches] with more
-	// matches left. Files looks one match past the limit, so a false Truncated
-	// means Matches holds every match in the files it could read.
+	// Truncated reports whether there are more matches than
+	// [Config.MaxMatches].
 	Truncated bool
-	// Skipped is how many files Files could not read, so their matches are missing.
-	// It does not count binary files.
+	// Skipped is how many files could not be read. Their matches are missing.
+	// Binary files are not counted.
 	Skipped int
 }
 
-// Files reads every file under [Config.Root] that [Config.Glob] matches and
-// returns the lines matching [Config.Pattern], stopping at [Config.MaxMatches].
+// Files searches the files that match [Config.Glob] and returns the lines that
+// match [Config.Pattern].
 //
-// Two kinds of file are skipped silently: anything not a regular file, and a file
-// with a NUL byte in its first 8 KiB, grep's test for binary. A file that fails to
-// open or read does not stop the search, and is counted in [Result.Skipped]. A
-// line over 1 MiB makes a file unreadable, so its matches are dropped.
+// It skips symbolic links, folders it cannot open, and binary files, which have
+// a NUL byte in the first 8 KiB. It counts in [Result.Skipped] a file that it
+// cannot read, or that has a line over 1 MiB.
 //
-// Files returns an error only when [Config.Root] cannot be walked,
-// when [Config.Glob] is malformed, or when ctx ends first. A malformed Glob is
-// reported with [filepath.ErrBadPattern] once a file name reaches the part that
-// does not parse.
+// Files returns an error when it cannot read [Config.Root], when ctx ends
+// first, or [filepath.ErrBadPattern] when [Config.Glob] is not valid. It can
+// miss a bad Glob when no file name reaches the bad part.
 func Files(ctx context.Context, cfg Config) (*Result, error) {
 	limit := math.MaxInt
 	if cfg.MaxMatches > 0 {

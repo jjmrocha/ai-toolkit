@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// Answer is the answer to one question: a [YesNoAnswer] for a [YesNo], a
-// [ChoiceAnswer] for a [Choice] and a [ScoreAnswer] for a [Score]. Read it with
-// a type assertion or a type switch.
+// Answer is a [YesNoAnswer], a [ChoiceAnswer] or a [ScoreAnswer], depending on
+// the type of the question. Read it with a type assertion or a type switch.
 type Answer interface {
 	isAnswer()
 }
@@ -27,8 +26,8 @@ type ChoiceAnswer struct {
 	Selected string
 	// Probabilities maps each option to its probability. They sum to 1.
 	Probabilities map[string]float64
-	// Confidence is how concentrated Probabilities is, from 0 to 1: how sure the
-	// model is, not how likely it is to be right.
+	// Confidence tells how sure the model is, from 0 to 1. It does not tell how
+	// likely the answer is to be right.
 	Confidence float64
 }
 
@@ -36,14 +35,15 @@ func (ChoiceAnswer) isAnswer() {}
 
 // ScoreAnswer is the answer to a [Score] question.
 type ScoreAnswer struct {
-	// Score is the probability-weighted position across the levels, from 0 to the
-	// last level's index. It can fall between two levels.
+	// Score is the average of the level indexes, weighted by their
+	// probabilities. It goes from 0 to the index of the last level and can fall
+	// between two levels.
 	Score float64
-	// Probabilities is each level's probability, indexed like the question's
-	// Levels. They sum to 1.
+	// Probabilities holds the probability of each level, in the order of the
+	// question's Levels. They sum to 1.
 	Probabilities []float64
-	// Confidence is how concentrated Probabilities is, from 0 to 1: how sure the
-	// model is, not how likely it is to be right.
+	// Confidence tells how sure the model is, from 0 to 1. It does not tell how
+	// likely the answer is to be right.
 	Confidence float64
 }
 
@@ -61,8 +61,7 @@ type Response struct {
 type Stats struct {
 	// PromptTokens is the number of tokens in the request.
 	PromptTokens int
-	// Duration is how long the provider call took, timed by
-	// [Decision.Ask].
+	// Duration is how long the provider call took.
 	Duration time.Duration
 }
 

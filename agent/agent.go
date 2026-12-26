@@ -20,9 +20,9 @@ import (
 type LLM interface {
 	// Chat sends request to the model it names and returns the reply.
 	Chat(ctx context.Context, request llm.ChatRequest) (*llm.AssistantMessage, error)
-	// ModelInfo returns the details of model. The agent uses the context window
-	// to decide when to compact. A ContextSize of 0 turns automatic compaction
-	// off.
+	// ModelInfo returns the details of model. The agent compacts the
+	// conversation based on the context window. A ContextSize of 0 turns
+	// automatic compaction off.
 	ModelInfo(ctx context.Context, model string) (llm.ModelInfo, error)
 }
 
@@ -43,13 +43,14 @@ type Agent struct {
 	sessionID    string
 }
 
-// New creates an [Agent] that runs on client, usually an [llm.LLM], with
-// Config.Model and Config.Effort, and with [NopFeedback]; use
-// [Agent.SetFeedback] with [NewStdoutFeedback] to print events. It looks up
-// Config.Model's details through client, using ctx. It returns [ErrNoLLM] when
-// client is nil, [ErrInvalidThreshold] when Config.CompactionThresholdPercent is
-// outside 0 to 100, [llm.ErrMissingModel] when Config.Model is empty,
-// [llm.ErrInvalidEffort] for an unknown Config.Effort, or the lookup's error.
+// New creates an [Agent] that sends its requests through client, usually an
+// [llm.LLM]. It uses ctx to look up the details of Config.Model. The agent
+// reports no events until you call [Agent.SetFeedback].
+//
+// New returns [ErrNoLLM] when client is nil, [ErrInvalidThreshold] when
+// Config.CompactionThresholdPercent is outside 0 to 100, [llm.ErrMissingModel]
+// when Config.Model is empty, [llm.ErrInvalidEffort] when Config.Effort is
+// unknown, or the error of the lookup.
 func New(ctx context.Context, cfg Config, client LLM) (*Agent, error) {
 	if client == nil {
 		return nil, ErrNoLLM
@@ -90,9 +91,8 @@ func lookupModel(ctx context.Context, client LLM, id string) (llm.ModelInfo, err
 	return client.ModelInfo(ctx, id)
 }
 
-// ModelInfo returns the details of the model the agent uses: its provider, id,
-// context window and [llm.Capabilities]. It sends no request. Each call returns
-// a new copy.
+// ModelInfo returns a copy of the details of the agent's current model. It
+// sends no request.
 func (a *Agent) ModelInfo() *llm.ModelInfo {
 	info := a.modelInfo
 	info.Capabilities.Efforts = slices.Clone(info.Capabilities.Efforts)
@@ -105,9 +105,10 @@ func (a *Agent) Effort() llm.Effort {
 	return a.effort
 }
 
-// ChangeModel looks up model's details, using ctx, and uses model from the next
-// turn. It returns the details. It returns [llm.ErrMissingModel] when model is
-// empty, or the lookup's error, and then keeps the current model.
+// ChangeModel looks up the details of model, using ctx, and returns them. The
+// agent uses model from the next turn. On an error, the agent keeps its current
+// model. The error is [llm.ErrMissingModel] when model is empty, or the error
+// of the lookup.
 func (a *Agent) ChangeModel(ctx context.Context, model string) (*llm.ModelInfo, error) {
 	info, err := lookupModel(ctx, a.llm, model)
 	if err != nil {
@@ -119,9 +120,9 @@ func (a *Agent) ChangeModel(ctx context.Context, model string) (*llm.ModelInfo, 
 	return a.ModelInfo(), nil
 }
 
-// ChangeEffort uses e from the next turn. An empty e means [llm.EffortOff]. It
-// returns [llm.ErrInvalidEffort], and changes nothing, when e is not a known
-// [llm.Effort].
+// ChangeEffort makes the agent use e from the next turn. An empty e means
+// [llm.EffortOff]. It returns [llm.ErrInvalidEffort], and changes nothing, when
+// e is not a known [llm.Effort].
 func (a *Agent) ChangeEffort(e llm.Effort) error {
 	effort, err := e.Normalize()
 	if err != nil {
@@ -133,16 +134,14 @@ func (a *Agent) ChangeEffort(e llm.Effort) error {
 	return nil
 }
 
-// StartSession starts a new conversation, discarding any previous one, and must
-// be called before [Agent.Process]. SessionConfig.Prompt becomes the system
-// message and survives [Agent.ResetSession]. SessionConfig.ToolBox holds the
-// tools the model may call. Skills in SessionConfig.Skills register their tools
-// in that ToolBox and append their catalog to the system message, until
-// [Agent.Close] or the next session. SessionConfig.Messages, if set, resumes a
-// saved conversation after the system message. The session gets a new id, or
-// SessionConfig.ID if set; see [Agent.SessionID]. It fires
-// [Feedback.SessionResumed] when it restores at least one message, and
-// [Feedback.SessionStarted] otherwise.
+// StartSession starts a conversation and discards the previous one. Call it
+// before [Agent.Process]. See [SessionConfig] for what each field does.
+//
+// The skills in SessionConfig.Skills add their tools to SessionConfig.ToolBox.
+// The tools stay there until [Agent.Close] or the next StartSession.
+//
+// StartSession fires [Feedback.SessionResumed] when it restores at least one
+// message, and [Feedback.SessionStarted] otherwise.
 func (a *Agent) StartSession(cfg SessionConfig) {
 	a.unregisterSkills()
 
@@ -216,8 +215,8 @@ func messageValue(m llm.Message) llm.Message {
 	return m
 }
 
-// ResetSession drops every turn after the system message and gives the session
-// a new id. It returns [ErrNoSession] if no session has been started.
+// ResetSession removes every message except the system message and gives the
+// session a new id. It returns [ErrNoSession] when there is no session.
 func (a *Agent) ResetSession() error {
 	if len(a.messages) == 0 {
 		return ErrNoSession
@@ -230,9 +229,9 @@ func (a *Agent) ResetSession() error {
 	return nil
 }
 
-// Close ends the session and removes the skill tools it registered in the
-// session's [tools.ToolBox]. After Close, [Agent.Process] returns
-// [ErrNoSession] until a new session starts.
+// Close ends the session and removes the skill tools from the session's
+// [tools.ToolBox]. After Close, [Agent.Process] returns [ErrNoSession] until a
+// new session starts.
 func (a *Agent) Close() {
 	a.unregisterSkills()
 	a.toolBox = nil
@@ -241,24 +240,22 @@ func (a *Agent) Close() {
 	a.feedback.SessionClosed()
 }
 
-// Messages returns a copy of the conversation as the model sees it: the system
-// message (the prompt plus any skill catalog), then every later turn, with
-// compacted turns shown as their summary. Pass it to
-// SessionConfig.Messages to resume the conversation later. It returns nil when
-// there is no session.
+// Messages returns a copy of the conversation: the system message, with any
+// skill catalog, and every later message. A summary takes the place of
+// compacted turns. To resume the conversation later, pass the result to
+// SessionConfig.Messages. Messages returns nil when there is no session.
 func (a *Agent) Messages() []llm.Message {
 	return slices.Clone(a.messages)
 }
 
-// SessionID returns the id of the current session. [Agent.StartSession] sets it,
-// to SessionConfig.ID or a new one, and [Agent.ResetSession] replaces it with a
-// new one. It returns "" when there is no session.
+// SessionID returns the id of the current session, or "" when there is none.
+// [Agent.ResetSession] changes the id.
 func (a *Agent) SessionID() string {
 	return a.sessionID
 }
 
-// SetFeedback replaces the agent's [Feedback], for example with a chat UI's own.
-// A nil fb is ignored. Do not call it while [Agent.Process] is running.
+// SetFeedback replaces the agent's [Feedback]. A nil fb is ignored. Do not call
+// it while [Agent.Process] is running.
 func (a *Agent) SetFeedback(fb Feedback) {
 	if fb == nil {
 		return
@@ -266,40 +263,35 @@ func (a *Agent) SetFeedback(fb Feedback) {
 	a.feedback = fb
 }
 
-// Process runs one round. It appends userInput, if not empty, and calls the
-// model. While the model asks for tools, Process runs them, sends back the
-// results and calls the model again. The tools of one reply run at the same
-// time, and their results go back in the order of the calls. The round ends
-// with the first reply that asks for no tools. It returns that reply as a
-// [Response] with token usage and timing in [Metadata]. A failing tool is
-// reported to the model as its error text, so the model can recover and the
-// round goes on.
+// Process runs one round: it adds userInput to the conversation and calls the
+// model until a reply asks for no tools. It returns that reply as a [Response].
+// An empty userInput adds no message.
 //
-// When Config.Interceptor is set, Process appends the interceptor's text in
-// place of userInput, and uses its model and effort for every model call of
-// this round only; see [Interceptor].
+// When a reply asks for tools, Process runs them at the same time and sends
+// back the results in the order of the calls. When a tool fails, the model gets
+// the error text and the round goes on.
 //
-// The tools offered to the model are read from the session's ToolBox once,
-// before the first model call, and stay fixed for the round. A tool registered
-// during the round, by an MCP server changing its tool list, say, is offered
-// from the next Process call. A tool removed during the round is still offered
-// until then, and calling it fails with [tools.ErrToolNotFound], which the
-// model sees as tool error text.
+// When Config.Interceptor is set, it can change the text, the model and the
+// effort of this round; see [Interceptor].
 //
-// Before it appends the user message, Process summarizes the older turns, as
-// [Agent.CompactContext] does, when the latest reply went past
-// Config.CompactionThresholdPercent of the context window of this round's model,
-// even if the round it belongs to failed. This round's model and effort write
-// the summary. A failed compaction does not stop the round.
+// The tools offered to the model stay the same for the whole round. A tool
+// added to the ToolBox during the round is offered from the next Process call.
+// A call to a tool removed during the round fails with [tools.ErrToolNotFound],
+// and the model gets that error text.
 //
-// Process returns [ErrNoSession] if no session has been started,
-// [ErrMaxIterations] if it reaches Config.MaxIterations, or the model's error.
+// Before it adds the user message, Process compacts the conversation, as
+// [Agent.CompactContext] does, when the latest reply used more of the context
+// window than Config.CompactionThresholdPercent allows. It uses the model and
+// the effort of this round. If the compaction fails, the round goes on.
 //
-// When the round's first model call fails, the user message stays in the
-// conversation until the next Process call. A non-empty userInput then replaces
-// it, and an empty one sends it again. When a later model call fails, the round's
-// messages stay, because its tools have already run. An empty userInput then
-// continues that round.
+// Process returns [ErrNoSession] when there is no session, [ErrMaxIterations]
+// when it reaches Config.MaxIterations, or the error of the model call.
+//
+// After a failed model call, call Process with an empty userInput to try again
+// from the same point. With new input, the result depends on which call failed.
+// If it was the first call of the round, the new input replaces the unanswered
+// user message. If it was a later call, the messages of the failed round stay,
+// because its tools have already run.
 func (a *Agent) Process(ctx context.Context, userInput string) (*Response, error) {
 	if len(a.messages) == 0 {
 		return nil, ErrNoSession
@@ -477,14 +469,14 @@ func toolMessage(call llm.ToolCall, result *llm.ToolMessage, err error) llm.Tool
 	return *result
 }
 
-// CompactContext summarizes the conversation, keeping the system message and
-// the last turn. The last turn keeps its text and tool calls, but not the model's
-// thinking. The agent's current model and effort write the summary.
-// [Agent.Process] compacts on its own when the context window fills up; call
-// CompactContext to cut token cost sooner. compacted is false, and the
-// conversation stays as it was, when there is nothing to summarize or when the
-// summary fails. err is then the error of the model call that writes the summary,
-// or [ErrEmptySummary] when its reply has no text.
+// CompactContext replaces the older turns with a summary written by the agent's
+// current model and effort. It keeps the system message and the last turn,
+// without the model's thinking. [Agent.Process] compacts when the context
+// window fills up. Call CompactContext to reduce token cost sooner.
+//
+// compacted is false, and the conversation does not change, when there is
+// nothing to summarize or the summary fails. When the summary fails, err is the
+// error of the model call, or [ErrEmptySummary] when the reply has no text.
 func (a *Agent) CompactContext(ctx context.Context) (compacted bool, err error) {
 	return a.compact(ctx, a.modelInfo.Name, a.effort)
 }
